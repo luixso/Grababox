@@ -1,5 +1,5 @@
 // Cache de la app para que funcione sin conexión. Subí VERSION cuando cambies archivos.
-const VERSION = 'maqueta-v2';
+const VERSION = 'maqueta-v3';
 const FILES = ['./', './index.html', './app.js', './rec-worklet.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(VERSION).then((c) => c.addAll(FILES)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', (e) => {

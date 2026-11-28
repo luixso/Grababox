@@ -17,7 +17,7 @@ const fmtDur = (s) => { s = Math.round(s); return Math.floor(s / 60) + ':' + Str
 const fmtDate = (ts) => { const d = new Date(ts); return d.getDate() + ' ' + MESES[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 
 // ───────────────────────── ajustes (por dispositivo)
-const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false };
+const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null };
 let st = { ...DEF };
 try { Object.assign(st, JSON.parse(localStorage.getItem('maqueta.st') || '{}')); } catch (e) {}
 const saveSt = () => { try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} };
@@ -242,12 +242,17 @@ function tick() {
   T.segs = T.segs.filter((s, i) => i >= T.segs.length - 3 || s.c0 + (s.t1 - s.t0) > now - 1);
 }
 
+// Retraso entre que el audio se procesa y que llega al oído (parlante, auriculares, Bluetooth).
+function autoLag() { const c = A.ctx; return c ? (c.outputLatency || 0) + (c.baseLatency || 0) : 0; }
+function outLag() { return st.syncMs != null ? st.syncMs / 1000 : autoLag(); }
+// Posición que se está ESCUCHANDO ahora (el cursor la sigue a ella, no al audio que se está procesando).
 function posNow() {
   if (!T.playing) return V.pos;
-  const now = A.ctx.currentTime;
+  const now = A.ctx.currentTime - outLag();
   let seg = T.segs[0];
   for (const s of T.segs) if (s.c0 <= now) seg = s;
-  return seg.t0 + (now - seg.c0);
+  const p = seg.t0 + (now - seg.c0);
+  return seg.pre ? p : Math.max(seg.t0, p);
 }
 function stopSources() {
   for (const s of T.srcs) { try { s.stop(); } catch (e) {} }
@@ -1149,17 +1154,44 @@ $('#bSet').onclick = async () => {
   let pers = false; try { pers = await navigator.storage.persisted(); } catch (e) {}
   A.ensure();
   const auto = Math.round(((A.ctx.outputLatency || 0) + (A.ctx.baseLatency || 0) + 0.01) * 1000);
+  const autoSync = Math.round(autoLag() * 1000);
+  const syncV = () => st.syncMs ?? autoSync;
   sheet(`<h2>Ajustes</h2>
     <div class="sec">Calidad de grabación</div>${segB('q', [['alta', 'Alta (48 kHz)'], ['estandar', 'Estándar (24 kHz)']], st.quality)}
     <p class="hint">Estándar ocupa la mitad y alcanza para voz y bocetos. Alta conviene para instrumentos.</p>
-    <div class="sec">Compensación de latencia</div>
+    <div class="sec">Compensación de latencia al grabar</div>
     <div class="rng"><input type="range" id="sLat" min="0" max="400" step="1" value="${st.latencyMs ?? auto}"><output id="sLatO">${st.latencyMs ?? auto} ms</output></div>
     <button class="btn wide" id="sAuto" style="margin-top:6px">${st.latencyMs == null ? 'Automática (' + auto + ' ms)' : 'Volver a automática (' + auto + ' ms)'}</button>
     <p class="hint">Corre cada toma nueva hacia atrás para que quede a tiempo con las anteriores. Si las capas te quedan atrasadas, subí el valor; si quedan adelantadas, bajalo. Con auriculares Bluetooth suele hacer falta 150–300 ms.</p>
+    <div class="sec">Sincronía del cursor con el sonido</div>
+    <div class="rng"><input type="range" id="sSync" min="0" max="500" step="1" value="${syncV()}"><output id="sSyncO">${syncV()} ms</output></div>
+    <div class="btns" style="margin-top:6px"><button class="btn" id="sSyncAuto">Auto (${autoSync} ms)</button><button class="btn pri" id="sTest">Probar</button></div>
+    <div id="sFlash" hidden style="display:flex;align-items:center;gap:14px;margin-top:10px"><i id="sDot" style="width:44px;height:44px;border-radius:50%;background:var(--panel2);flex:none;display:block"></i><span class="hint" style="margin:0">Mové la barra hasta que el círculo se encienda justo cuando escuchás el click.</span></div>
+    <p class="hint">Si el cursor llega antes que el golpe que escuchás, subí el valor. Con auriculares Bluetooth suele estar entre 150 y 300 ms; conviene probarlo con los mismos auriculares con los que tocás.</p>
     <div class="sec">Almacenamiento</div><p class="hint" style="margin-top:0">${esc(est)} ${pers ? 'Protegido: el navegador no lo borrará solo.' : 'Exportá en WAV lo que no quieras perder.'}</p>
     <p class="hint">Todo se guarda en este teléfono, sin cuenta ni internet. Si borrás los datos del navegador o desinstalás, se pierden las ideas.</p>`, (r) => {
     bindSeg(r, 'q', (v) => { st.quality = v; saveSt(); });
     r.querySelector('#sLat').oninput = (e) => { st.latencyMs = +e.target.value; r.querySelector('#sLatO').textContent = st.latencyMs + ' ms'; r.querySelector('#sAuto').textContent = 'Volver a automática (' + auto + ' ms)'; saveSt(); };
+    r.querySelector('#sSync').oninput = (e) => { st.syncMs = +e.target.value; r.querySelector('#sSyncO').textContent = st.syncMs + ' ms'; saveSt(); };
+    r.querySelector('#sSyncAuto').onclick = (e) => { st.syncMs = null; saveSt(); r.querySelector('#sSync').value = autoSync; r.querySelector('#sSyncO').textContent = autoSync + ' ms'; };
+    // prueba: clicks cada 0,6 s y un círculo que se enciende cuando el click debería estar sonando
+    r.querySelector('#sTest').onclick = (e) => {
+      const btn = e.target, dot = r.querySelector('#sDot');
+      if (btn.dataset.on) { delete btn.dataset.on; btn.textContent = 'Probar'; r.querySelector('#sFlash').hidden = true; return; }
+      btn.dataset.on = '1'; btn.textContent = 'Detener'; r.querySelector('#sFlash').hidden = false;
+      const c = A.ensure(), clicks = [];
+      let next = c.currentTime + 0.3;
+      const loop = () => {
+        if (!btn.dataset.on || !document.contains(btn)) return;
+        while (next < c.currentTime + 0.25) { A.click(next, 2); clicks.push(next); next += 0.6; }
+        const heard = c.currentTime - outLag();
+        const lit = clicks.some((t) => heard >= t && heard < t + 0.09);
+        dot.style.background = lit ? 'var(--ink)' : 'var(--panel2)';
+        while (clicks.length && clicks[0] < heard - 1) clicks.shift();
+        requestAnimationFrame(loop);
+      };
+      loop();
+    };
     r.querySelector('#sAuto').onclick = (e) => { st.latencyMs = null; saveSt(); r.querySelector('#sLat').value = auto; r.querySelector('#sLatO').textContent = auto + ' ms'; e.target.textContent = 'Automática (' + auto + ' ms)'; };
   });
 };
