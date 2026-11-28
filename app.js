@@ -17,7 +17,7 @@ const fmtDur = (s) => { s = Math.round(s); return Math.floor(s / 60) + ':' + Str
 const fmtDate = (ts) => { const d = new Date(ts); return d.getDate() + ' ' + MESES[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 
 // ───────────────────────── ajustes (por dispositivo)
-const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null };
+const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true };
 let st = { ...DEF };
 try { Object.assign(st, JSON.parse(localStorage.getItem('maqueta.st') || '{}')); } catch (e) {}
 const saveSt = () => { try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} };
@@ -170,6 +170,9 @@ function calcPeaks(f, sr) {
 const T = { playing: false, segs: [], srcs: [], timer: 0, metroUpTo: 0, loop: null, rec: false, wake: null };
 
 function metroActive() { return st.metroOn && (T.rec ? st.metroRec : st.metroPlay); }
+// ¿el click suena por el parlante/auriculares? (si no, solo se ve el pulso)
+function clickAudible() { return st.clickWhen === 'siempre' || (st.clickWhen === 'reproducir' && !T.rec); }
+function inCountIn() { return T.playing && T.segs.some((s) => s.pre) && posNow() < T.from; }
 
 function scheduleSeg(seg) {
   if (seg.pre) return;
@@ -215,7 +218,7 @@ function tick() {
       T.segs.push(s); scheduleSeg(s); last = s;
     }
   }
-  const sounding = metroActive() || T.segs.some((s) => s.pre);
+  const sounding = clickAudible() && (metroActive() || T.segs.some((s) => s.pre));
   if (sounding) {
     const step = beatDur() / (st.subdiv || 1), sub = st.subdiv || 1;
     for (const s of T.segs) {
@@ -526,6 +529,7 @@ function draw() {
   }
   // regla
   c.fillStyle = '#1d1f22'; c.fillRect(0, 0, W, RULER);
+  if (V.beat && V.beat.a > 0) { c.fillStyle = V.beat.acc ? `rgba(255,69,58,${V.beat.a * 0.45})` : `rgba(236,235,230,${V.beat.a * 0.18})`; c.fillRect(0, 0, W, RULER); }
   c.fillStyle = '#30343a'; c.fillRect(0, RULER - 1, W, 1);
   let step = 1; while (barPx * step < 38) step *= 2;
   c.font = '12px system-ui,sans-serif'; c.fillStyle = '#8f949b';
@@ -546,6 +550,13 @@ function draw() {
     m._hit = [x - 8, x + tw + 4];
   });
   if (V.loop && V.loopR) { c.fillStyle = '#6ea8ff'; c.fillRect(V.loopR[0] * pps - sx, RULER - 4, (V.loopR[1] - V.loopR[0]) * pps, 4); }
+  // cuenta previa en grande (útil con el click en silencio)
+  if (V.beat && V.beat.pre) {
+    c.font = '700 96px system-ui,sans-serif'; c.textAlign = 'center';
+    c.fillStyle = V.beat.acc ? `rgba(255,69,58,${0.35 + V.beat.a * 0.65})` : `rgba(236,235,230,${0.3 + V.beat.a * 0.7})`;
+    c.fillText(String(V.beat.k + 1), W / 2, RULER + (H - RULER) / 2 + 34);
+    c.textAlign = 'left';
+  }
   // cabezal
   const px = Math.round(posNow() * pps - sx);
   c.fillStyle = R.on ? '#ff453a' : '#ecebe6';
@@ -626,10 +637,33 @@ function frame() {
       const p = posNow(), px = p * V.pps, sx = tl.scrollLeft;
       if (!V.touching && p >= 0 && (px > sx + W - 40 || px < sx)) tl.scrollLeft = Math.max(0, px - W * 0.2);
       if (R.on && (px > parseFloat($('#space').style.width) - W)) layout();
+      pulse(p);
       draw(); readout(p);
-    } else if (R.level > 0.002) { setMeter(0); }
+    } else {
+      if (R.level > 0.002) setMeter(0);
+      if (V.beat) { V.beat = null; paintBeats(); }
+    }
   }
   requestAnimationFrame(frame);
+}
+// pulso visual del metrónomo: se calcula con la posición que se escucha, así queda a tiempo con la música
+function pulse(p) {
+  const on = st.visual && (metroActive() || inCountIn());
+  if (!on) { if (V.beat) { V.beat = null; paintBeats(); } return; }
+  const x = p / beatDur(), n = Math.floor(x + 1e-6), k = mod(n, cur.sig);
+  V.beat = { k, a: Math.max(0, 1 - (x - n) * 2.2), acc: k === 0 && st.accent, pre: p < T.from && inCountIn() };
+  paintBeats();
+}
+function buildBeats() {
+  $('#beats').innerHTML = Array.from({ length: cur.sig }, (_, i) => `<i class="${i === 0 ? 'one' : ''}"></i>`).join('');
+}
+function paintBeats() {
+  const dots = $('#beats').children, b = V.beat;
+  for (let i = 0; i < dots.length; i++) {
+    const lit = b && i === b.k ? b.a : 0, col = b && b.acc ? '255,69,58' : '236,235,230';
+    dots[i].style.background = lit ? `rgba(${col},${0.25 + lit * 0.75})` : '';
+    dots[i].style.transform = lit ? `scale(${1 + lit * 0.45})` : '';
+  }
 }
 function readout(p = posNow()) {
   if (!cur) return;
@@ -810,6 +844,8 @@ function uiTransport() {
   $('#tLoop').classList.toggle('on', V.loop);
   $('#tMetro').classList.toggle('off', !st.metroOn);
   $('#tBpm').textContent = cur.bpm;
+  if ($('#beats').children.length !== cur.sig) buildBeats();
+  $('#beats').hidden = !(st.metroOn && st.visual);
   renderSecChips();
   readout();
   draw();
@@ -823,7 +859,7 @@ function renderSecChips() {
     requestAnimationFrame(() => { layout(); draw(); });
     return;
   }
-  $('#secChips').innerHTML = (ms.length ? '' : '<span style="color:var(--mut);font-size:14px;padding-left:2px">Marcá secciones con la bandera</span>') + ms.map((m) => `<button class="chip" data-m="${esc(m.id)}"><i style="background:${m.color}"></i>${esc(m.label)}</button>`).join('');
+  $('#secChips').innerHTML = (ms.length ? '' : '<span style="color:var(--mut);font-size:14px;padding-left:2px">Sin secciones todavía</span>') + ms.map((m) => `<button class="chip" data-m="${esc(m.id)}"><i style="background:${m.color}"></i>${esc(m.label)}</button>`).join('');
   requestAnimationFrame(() => { layout(); draw(); });
 }
 function sectionAt(p) {
@@ -928,11 +964,14 @@ function metroSheet() {
     <div class="rng" style="margin-top:10px"><input type="range" id="mRng" min="30" max="260" value="${cur.bpm}" aria-label="BPM"><button class="btn" id="mTap" style="min-width:96px">Tap</button></div>
     <div class="sec">Compás de esta idea</div>${segB('sig', SIGS, cur.sig)}
     <div class="sec">Subdivisión</div>${segB('sub', [[1, 'Negra'], [2, 'Corcheas'], [3, 'Tresillos'], [4, 'Semicorcheas']], st.subdiv)}
-    <div class="sec">Sonido</div>${segB('snd', [['madera', 'Madera'], ['click', 'Click'], ['bip', 'Bip']], st.sound)}
+    <div class="sec">Usar el metrónomo</div>${tog('mRec', st.metroRec, 'Al grabar')}${tog('mPlay', st.metroPlay, 'Al reproducir')}
+    <div class="sec">Click que se escucha</div>${segB('cw', [['siempre', 'Siempre'], ['reproducir', 'Solo al reproducir'], ['nunca', 'Nunca']], st.clickWhen)}
+    ${tog('mVis', st.visual, 'Pulso visual (luces del compás)')}
+    <p class="hint">Si grabás sin auriculares, elegí “Solo al reproducir” o “Nunca”: mientras grabás no suena nada que se pueda colar en la toma, y seguís el tempo con las luces, la regla que destella y la cuenta grande.</p>
     <div class="sec">Cuenta antes de grabar</div>${segB('ci', [[0, 'Sin cuenta'], [1, '1 compás'], [2, '2 compases']], st.countIn)}
-    <div style="margin-top:8px">${tog('mAcc', st.accent, 'Acento en el primer tiempo')}${tog('mRec', st.metroRec, 'Sonar mientras grabo')}${tog('mPlay', st.metroPlay, 'Sonar al reproducir')}</div>
-    <div class="sec">Volumen del click</div><div class="rng"><input type="range" id="mVol" min="0" max="1" step="0.05" value="${st.metroVol}"><output id="mVolO">${Math.round(st.metroVol * 100)}%</output></div>
-    <p class="hint">El click sale solo por los auriculares y no queda grabado en la toma, salvo que el micrófono lo capte del parlante. Usá auriculares para grabar con click.</p>`, (r) => {
+    <div class="sec">Sonido</div>${segB('snd', [['madera', 'Madera'], ['click', 'Click'], ['bip', 'Bip']], st.sound)}
+    <div style="margin-top:8px">${tog('mAcc', st.accent, 'Acento en el primer tiempo')}</div>
+    <div class="sec">Volumen del click</div><div class="rng"><input type="range" id="mVol" min="0" max="1" step="0.05" value="${st.metroVol}"><output id="mVolO">${Math.round(st.metroVol * 100)}%</output></div>`, (r) => {
     const setB = (v) => { cur.bpm = clamp(Math.round(v), 30, 300); r.querySelector('#mBpm').firstChild.textContent = cur.bpm; r.querySelector('#mRng').value = cur.bpm; $('#fBpm').value = cur.bpm; saveSoon(); uiTransport(); layout(); draw(); };
     r.querySelector('#mDn').onclick = () => setB(cur.bpm - 1);
     r.querySelector('#mUp').onclick = () => setB(cur.bpm + 1);
@@ -941,13 +980,15 @@ function metroSheet() {
       const n = performance.now(); taps = taps.filter((x) => n - x < 2500); taps.push(n);
       if (taps.length >= 2) setB(60000 / ((taps[taps.length - 1] - taps[0]) / (taps.length - 1)));
     };
-    bindSeg(r, 'sig', (v) => { cur.sig = +v; $('#fSig').value = v; saveSoon(); uiTransport(); });
+    bindSeg(r, 'sig', (v) => { cur.sig = +v; $('#fSig').value = v; saveSoon(); buildBeats(); uiTransport(); });
     bindSeg(r, 'sub', (v) => { st.subdiv = +v; saveSt(); });
     bindSeg(r, 'snd', (v) => { st.sound = v; saveSt(); A.ensure(); A.click(A.ctx.currentTime + 0.05, 2); A.click(A.ctx.currentTime + 0.4, 1); });
     bindSeg(r, 'ci', (v) => { st.countIn = +v; saveSt(); });
     bindTog(r, 'mOn', (v) => { st.metroOn = v; saveSt(); uiTransport(); });
     bindTog(r, 'mAcc', (v) => { st.accent = v; saveSt(); });
     bindTog(r, 'mRec', (v) => { st.metroRec = v; saveSt(); });
+    bindSeg(r, 'cw', (v) => { st.clickWhen = v; saveSt(); });
+    bindTog(r, 'mVis', (v) => { st.visual = v; saveSt(); uiTransport(); });
     bindTog(r, 'mPlay', (v) => { st.metroPlay = v; saveSt(); });
     r.querySelector('#mVol').oninput = (e) => { st.metroVol = +e.target.value; r.querySelector('#mVolO').textContent = Math.round(st.metroVol * 100) + '%'; saveSt(); };
   });

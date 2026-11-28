@@ -83,6 +83,9 @@ svg.f{fill:currentColor;stroke:none}
 .readout{display:flex;align-items:baseline;gap:12px;padding:0 6px 6px;font-variant-numeric:tabular-nums}
 .readout #tTime{font-size:24px;font-weight:650;letter-spacing:-.01em}
 .readout #tBar{color:var(--mut);font-size:15px}
+.beats{display:flex;gap:6px;align-items:center;align-self:center;flex:none}
+.beats i{display:block;width:10px;height:10px;border-radius:50%;background:var(--panel2)}
+.beats i.one{box-shadow:inset 0 0 0 1.5px #ff453a88}
 .meter{flex:1;height:6px;border-radius:3px;background:var(--panel2);overflow:hidden;align-self:center}
 .meter i{display:block;height:100%;width:0;background:linear-gradient(90deg,#7bdcb5 60%,#f5c84c 85%,var(--rec));transition:width .06s linear}
 .row{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));align-items:center;justify-items:center}
@@ -200,7 +203,7 @@ svg.f{fill:currentColor;stroke:none}
       <div class="tl" id="tl"><div id="space"><canvas id="cv"></canvas></div></div>
     </div>
     <div class="transport">
-      <div class="readout"><span id="tTime">0:00.0</span><span id="tBar">1.1</span><div class="meter"><i id="meter"></i></div></div>
+      <div class="readout"><span id="tTime">0:00.0</span><span id="tBar">1.1</span><div class="beats" id="beats" aria-hidden="true"></div><div class="meter"><i id="meter"></i></div></div>
       <div class="row">
         <button class="tb" id="tHome" aria-label="Al inicio"><svg class="i f"><use href="#i-home"/></svg></button>
         <button class="tb" id="tMark" aria-label="Agregar marcador"><svg class="i"><use href="#i-flag"/></svg></button>

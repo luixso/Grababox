@@ -26,6 +26,8 @@ y en el celular abrí `http://localhost:8080`.
 - Botón rojo de la biblioteca: crea una idea y empieza a grabar al instante.
 - Dentro de una idea, cada grabación se suma como capa nueva escuchando las anteriores.
   Con auriculares el click y las otras pistas no se cuelan en la toma.
+- Metrónomo: el click puede sonar siempre, solo al reproducir o nunca; el pulso visual (luces, regla
+  que destella y cuenta grande) sigue el tempo sin que nada se cuele en la grabación.
 - Bandera: agrega un marcador (Intro, Estrofa, Estribillo…). Tocá su etiqueta para editarlo.
 - Flechas circulares: repite la sección donde está el cursor.
 - Tocá un fragmento para seleccionarlo: arrastralo para moverlo (también a otra pista),
