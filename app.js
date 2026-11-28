@@ -17,7 +17,7 @@ const fmtDur = (s) => { s = Math.round(s); return Math.floor(s / 60) + ':' + Str
 const fmtDate = (ts) => { const d = new Date(ts); return d.getDate() + ' ' + MESES[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 
 // ───────────────────────── ajustes (por dispositivo)
-const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true };
+const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true, a4: 440, tunePreset: 'std' };
 let st = { ...DEF };
 try { Object.assign(st, JSON.parse(localStorage.getItem('maqueta.st') || '{}')); } catch (e) {}
 const saveSt = () => { try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} };
@@ -1122,6 +1122,7 @@ function hideSheet() { sheetOpen = false; $('#sheet').hidden = true; $('#sheetCa
 $('#sheetBg').onclick = closeSheet;
 window.addEventListener('popstate', () => {
   if (sheetOpen) { hideSheet(); return; }
+  if (TU.on) { closeTuner(); return; }
   if (cur) leaving = leaveIdea();
 });
 let leaving = null;
@@ -1505,6 +1506,171 @@ $('#bNew').onclick = async () => { A.ensure(); const i = newIdea(); await saveId
 $('#bQuick').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); await openIdea(i); const ci = st.countIn; st.countIn = 0; await startRec(); st.countIn = ci; };
 $('#bBack').onclick = () => history.back();
 
+// ───────────────────────── afinador
+const NOTE_S = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
+const NOTE_B = ['Do', 'Reb', 'Re', 'Mib', 'Mi', 'Fa', 'Solb', 'Sol', 'Lab', 'La', 'Sib', 'Si'];
+const PRESETS = {
+  std: { n: 'Guitarra', s: [40, 45, 50, 55, 59, 64] },
+  dropd: { n: 'Drop D', s: [38, 45, 50, 55, 59, 64] },
+  half: { n: 'Medio tono abajo', s: [39, 44, 49, 54, 58, 63], flat: true },
+  bass: { n: 'Bajo', s: [28, 33, 38, 43] },
+  chrom: { n: 'Cromático', s: [] },
+};
+const TU = { on: false, an: null, buf: null, hist: [], disp: 0, cents: 0, f: 0, midi: null, heard: null, lastGood: 0, lastAn: 0, phase: 0, lock: null, good: 0, done: new Set(), t: 0, state: 'idle' };
+const midiF = (m) => st.a4 * Math.pow(2, (m - 69) / 12);
+const noteName = (m, flat) => (flat ? NOTE_B : NOTE_S)[mod(Math.round(m), 12)];
+const octave = (m) => Math.floor(Math.round(m) / 12) - 1;
+
+async function openTuner() {
+  if (R.on) return toast('Terminá de grabar antes de afinar');
+  if (T.playing) stopPlay();
+  A.ensure();
+  try { await ensureMic(); } catch (e) { return toast('No se pudo usar el micrófono. Revisá el permiso del navegador.'); }
+  TU.an = A.ctx.createAnalyser(); TU.an.fftSize = 4096;
+  TU.buf = new Float32Array(TU.an.fftSize);
+  R.src.connect(TU.an);
+  TU.on = true; TU.hist = []; TU.state = 'idle'; TU.lastGood = 0; TU.done.clear(); TU.lock = null;
+  history.pushState({ v: 'tuner' }, '');
+  $('#tuner').hidden = false;
+  renderTunerUi(); sizeTuner(); wake(true);
+  requestAnimationFrame(tunerFrame);
+}
+function closeTuner() {
+  TU.on = false;
+  try { TU.an && TU.an.disconnect(); R.src && R.src.disconnect(TU.an); } catch (e) {}
+  TU.an = null;
+  $('#tuner').hidden = true;
+  if (!cur) releaseMic();
+  wake(false);
+}
+function renderTunerUi() {
+  const pr = PRESETS[st.tunePreset] || PRESETS.std;
+  $('#aVal').textContent = 'La ' + st.a4;
+  $('#tuPresets').innerHTML = Object.entries(PRESETS).map(([k, v]) => `<button class="chip${k === st.tunePreset ? ' on' : ''}" data-p="${k}">${v.n}</button>`).join('');
+  const n = pr.s.length;
+  $('#tuStrings').innerHTML = pr.s.map((m, i) => `<button data-m="${m}" class="${TU.lock === m ? 'lock' : ''}${TU.done.has(m) ? ' ok' : ''}"><small>${n - i}ª</small>${noteName(m, pr.flat)}</button>`).join('');
+  $('#tuStrings').hidden = !n;
+}
+$('#tuPresets').onclick = (e) => { const b = e.target.closest('[data-p]'); if (!b) return; st.tunePreset = b.dataset.p; saveSt(); TU.lock = null; TU.hist = []; TU.done.clear(); renderTunerUi(); };
+$('#tuStrings').onclick = (e) => { const b = e.target.closest('[data-m]'); if (!b) return; const m = +b.dataset.m; TU.lock = TU.lock === m ? null : m; TU.hist = []; renderTunerUi(); };
+$('#aDn').onclick = () => { st.a4 = Math.max(415, st.a4 - 1); saveSt(); renderTunerUi(); };
+$('#aUp').onclick = () => { st.a4 = Math.min(466, st.a4 + 1); saveSt(); renderTunerUi(); };
+$('#tuBack').onclick = () => history.back();
+$('#bTune').onclick = openTuner;
+$('#bTune2').onclick = openTuner;
+
+const tcv = $('#tuCv'), tg = tcv.getContext('2d');
+let TW = 0, TH = 0;
+function sizeTuner() {
+  const r = tcv.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  TW = r.width; TH = r.height; tcv.width = TW * d; tcv.height = TH * d; tg.setTransform(d, 0, 0, d, 0, 0);
+}
+window.addEventListener('resize', () => { if (TU.on) sizeTuner(); });
+
+function analyzeTuner(now) {
+  const pr = PRESETS[st.tunePreset] || PRESETS.std;
+  const lo = pr.s.length ? midiF(Math.min(...pr.s)) * 0.72 : 30;
+  const hi = pr.s.length ? midiF(Math.max(...pr.s)) * 2.3 : 1700;
+  TU.an.getFloatTimeDomainData(TU.buf);
+  const r = Pitch.detect(TU.buf, A.ctx.sampleRate, TU.lock != null ? Math.min(lo, midiF(TU.lock) * 0.72) : lo, hi);
+  if (!r || r.silent || !r.f || r.conf < 0.88) {
+    if (now - TU.lastGood > 1400) { TU.state = 'idle'; TU.hist = []; }
+    return;
+  }
+  // si cambia de nota de golpe, empezar de cero (respuesta rápida); si no, mediana de las últimas lecturas
+  if (TU.hist.length && Math.abs(1200 * Math.log2(r.f / TU.hist[TU.hist.length - 1])) > 60) TU.hist = [];
+  TU.hist.push(r.f); if (TU.hist.length > 5) TU.hist.shift();
+  const sorted = TU.hist.slice().sort((a, b) => a - b), f = sorted[sorted.length >> 1];
+  const heard = 69 + 12 * Math.log2(f / st.a4);
+  let target;
+  if (TU.lock != null) target = TU.lock;
+  else if (pr.s.length) target = pr.s.reduce((b, m) => (Math.abs(m - heard) < Math.abs(b - heard) ? m : b), pr.s[0]);
+  else target = Math.round(heard);
+  const firstOfNote = TU.state !== 'live' || TU.midi !== target;
+  TU.f = f; TU.heard = heard; TU.midi = target;
+  TU.cents = 1200 * Math.log2(f / midiF(target));
+  if (firstOfNote) TU.disp = clamp(TU.cents, -60, 60);
+  TU.state = 'live'; TU.lastGood = now;
+}
+
+function tunerFrame(now) {
+  if (!TU.on) return;
+  const dt = Math.min(0.1, (now - (TU.t || now)) / 1000); TU.t = now;
+  if (now - TU.lastAn > 45) { TU.lastAn = now; analyzeTuner(now); }
+  const pr = PRESETS[st.tunePreset] || PRESETS.std;
+  const live = TU.state === 'live', c = TU.cents, ac = Math.abs(c);
+  TU.disp += (clamp(live ? c : 0, -60, 60) - TU.disp) * Math.min(1, dt * 9);
+  const good = live && ac < 2;
+  if (good) { TU.good += dt; if (TU.good > 0.7 && TU.midi != null && pr.s.includes(TU.midi) && !TU.done.has(TU.midi)) { TU.done.add(TU.midi); renderTunerUi(); } } else TU.good = 0;
+  const col = !live ? '#8f949b' : good ? '#7bdcb5' : ac < 8 ? '#f5c84c' : c < 0 ? '#6ea8ff' : '#ff8a65';
+  const main = $('#tuner .tu-main');
+  main.style.setProperty('--tc', col);
+  main.classList.toggle('good', good);
+  if (live) {
+    $('#tuNote').textContent = noteName(TU.midi, pr.flat);
+    $('#tuOct').textContent = octave(TU.midi);
+    $('#tuCents').textContent = (Math.abs(c) < 0.05 ? '' : c > 0 ? '+' : '−') + Math.abs(c).toFixed(1) + ' ¢';
+    $('#tuHz').textContent = TU.f.toFixed(2) + ' Hz';
+    const strIdx = pr.s.indexOf(TU.midi);
+    const strTxt = strIdx >= 0 ? `${pr.s.length - strIdx}ª cuerda · ` : '';
+    const off = Math.round(TU.heard) !== TU.midi ? `suena ${noteName(TU.heard, pr.flat)}${octave(TU.heard)} · ` : '';
+    $('#tuSub').textContent = good ? strTxt + '¡Afinada!' : strTxt + off + (c < 0 ? 'subí (está baja)' : 'bajá (está alta)') + ` · objetivo ${midiF(TU.midi).toFixed(2)} Hz`;
+  } else {
+    $('#tuSub').textContent = 'Tocá una cuerda';
+    $('#tuCents').textContent = '— ¢'; $('#tuHz').textContent = '— Hz';
+    if (!TU.lastGood) { $('#tuNote').textContent = '—'; $('#tuOct').textContent = ''; }
+  }
+  document.querySelectorAll('#tuStrings button').forEach((b) => b.classList.toggle('on', live && +b.dataset.m === TU.midi));
+  // estrobo: las rayas se desplazan a una velocidad proporcional a la desafinación
+  if (live) TU.phase += clamp(c, -60, 60) * 5 * dt;
+  drawTuner(col, live, good);
+  requestAnimationFrame(tunerFrame);
+}
+
+function drawTuner(col, live, good) {
+  const g = tg, W = TW, H = TH; if (!W) return;
+  g.clearRect(0, 0, W, H);
+  const pad = 18, cx = W / 2, sc = (W - pad * 2) / 100;      // px por cent en ±50
+  const X = (ct) => cx + clamp(ct, -50, 50) * sc;
+  const top = 10, scaleH = 96;
+  // zona afinada (±2 ¢)
+  g.fillStyle = good ? '#7bdcb533' : '#7bdcb514';
+  g.fillRect(X(-2), top, X(2) - X(-2), scaleH);
+  // marcas: cada cent cerca del centro, cada 5 más afuera
+  g.textAlign = 'center'; g.font = '12px system-ui,sans-serif';
+  for (let k = -50; k <= 50; k++) {
+    const near = Math.abs(k) <= 10;
+    if (!near && k % 5) continue;
+    const x = Math.round(X(k)) + 0.5, major = k % 10 === 0;
+    const h = k === 0 ? scaleH : major ? 30 : k % 5 === 0 ? 20 : 11;
+    g.fillStyle = k === 0 ? '#ecebe6' : major ? '#6b7078' : '#3a3e45';
+    g.fillRect(x - (k === 0 ? 1 : 0.5), top + scaleH - h, k === 0 ? 2 : 1, h);
+    if (major && k !== 0 && W > 300) { g.fillStyle = '#6b7078'; g.fillText((k > 0 ? '+' : '') + k, x, top + scaleH - h - 6); }
+  }
+  g.fillStyle = '#8f949b'; g.textAlign = 'left'; g.fillText('♭ bajo', pad, top + 12); g.textAlign = 'right'; g.fillText('alto ♯', W - pad, top + 12);
+  // aguja
+  if (live || Math.abs(TU.disp) > 0.5) {
+    const x = X(TU.disp);
+    g.save(); g.shadowColor = col; g.shadowBlur = good ? 22 : 10;
+    g.fillStyle = col; roundRect(g, x - 2.5, top - 2, 5, scaleH + 6, 2.5); g.fill();
+    g.beginPath(); g.arc(x, top + scaleH + 6, 7, 0, 7); g.fill();
+    g.restore();
+    if (Math.abs(TU.cents) > 50 && live) { g.fillStyle = col; g.font = '700 20px system-ui,sans-serif'; g.textAlign = TU.cents < 0 ? 'left' : 'right'; g.fillText(TU.cents < 0 ? '◀' : '▶', TU.cents < 0 ? pad - 14 : W - pad + 14, top + scaleH / 2 + 7); }
+  }
+  // franja estroboscópica
+  const sy = top + scaleH + 26, sh = H - sy - 4;
+  if (sh > 16) {
+    g.save(); roundRect(g, pad, sy, W - pad * 2, sh, 10); g.clip();
+    g.fillStyle = '#16181b'; g.fillRect(pad, sy, W - pad * 2, sh);
+    const per = 28, off = mod(TU.phase, per);
+    g.fillStyle = live ? col : '#30343a'; g.globalAlpha = live ? (good ? 0.95 : 0.7) : 0.6;
+    for (let x = pad - per + off; x < W - pad + per; x += per) {
+      g.beginPath(); g.moveTo(x, sy); g.lineTo(x + per / 2, sy); g.lineTo(x + per / 2 - sh * 0.35, sy + sh); g.lineTo(x - sh * 0.35, sy + sh); g.fill();
+    }
+    g.restore();
+  }
+}
+
 // ───────────────────────── aviso
 let toastT = 0;
 function toast(msg, act, fn, ms = 2600) {
@@ -1524,6 +1690,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cur
   renderLib(); uiSync();
   requestAnimationFrame(frame);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib };
+  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib, TU };
 })();
 }

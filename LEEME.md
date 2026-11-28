@@ -37,6 +37,8 @@ y en el celular abrí `http://localhost:8080`.
 - Tocá el nombre de una pista: volumen, color, exportar, duplicar o borrar la pista.
 - M / S en cada pista: silenciar / solo.
 - Pellizcá la línea de tiempo (o usá − / +) para hacer zoom.
+- Afinador (diapasón arriba): guitarra, drop D, medio tono abajo, bajo o cromático; La de referencia
+  ajustable. Verde y rayas quietas = afinada. Tocá un círculo para fijar una cuerda.
 - Si las capas quedan corridas: Ajustes → Compensación de latencia.
 
 ## Archivos

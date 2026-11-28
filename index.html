@@ -115,6 +115,31 @@ svg.f{fill:currentColor;stroke:none}
 .fld textarea{resize:vertical;min-height:110px;line-height:1.5}
 .fld textarea.mono{font-family:ui-monospace,"Roboto Mono",monospace;font-size:15px}
 #fLyrics{min-height:220px}
+/* afinador */
+#tuner{background:radial-gradient(120% 70% at 50% 30%,#1c1f24 0%,var(--bg) 70%);z-index:15}
+.aref{display:flex;align-items:center;gap:2px;background:var(--panel);border-radius:12px;padding:2px}
+.aref button{width:40px;height:40px;display:grid;place-items:center;border-radius:10px}
+.aref button svg{width:18px;height:18px}
+.aref span{font-size:14px;font-variant-numeric:tabular-nums;min-width:56px;text-align:center;color:var(--mut)}
+.tu-main{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:0;padding:0 16px;--tc:var(--mut)}
+.tu-note{display:flex;align-items:flex-start;line-height:1;color:var(--tc);transition:color .15s,text-shadow .2s}
+.tu-note b{font-size:clamp(88px,30vw,148px);font-weight:750;letter-spacing:-.04em}
+.tu-note sub{font-size:28px;font-weight:600;margin:14px 0 0 4px;opacity:.7}
+.tu-main.good .tu-note{text-shadow:0 0 36px #7bdcb588}
+.tu-sub{font-size:15px;color:var(--mut);min-height:22px;margin:6px 0 14px;text-align:center}
+.tu-gauge{position:relative;width:100%;max-width:560px;height:190px}
+.tu-gauge canvas{position:absolute;inset:0;width:100%;height:100%}
+.tu-read{display:flex;gap:18px;margin-top:10px;font-variant-numeric:tabular-nums;align-items:baseline}
+.tu-read #tuCents{font-size:26px;font-weight:650;color:var(--tc);min-width:110px;text-align:right}
+.tu-read #tuHz{font-size:15px;color:var(--mut);min-width:110px}
+.tu-strings{display:flex;justify-content:center;gap:6px;padding:14px 8px 6px;flex-wrap:wrap}
+.tu-strings button{width:48px;height:48px;border-radius:50%;background:var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:14px;font-weight:650;line-height:1.05;border:2px solid transparent;position:relative}
+.tu-strings button small{font-size:10px;color:var(--mut);font-weight:500}
+.tu-strings button.on{border-color:var(--tc,var(--ink))}
+.tu-strings button.lock{background:var(--ink);color:var(--bg)}.tu-strings button.lock small{color:var(--bg)}
+.tu-strings button.ok:after{content:"";position:absolute;top:-2px;right:-2px;width:14px;height:14px;border-radius:50%;background:#7bdcb5;box-shadow:0 0 0 2px var(--bg)}
+.tu-hint{text-align:center;padding:0 24px calc(16px + var(--sa-b));margin:6px 0 0}
+@media (max-height:640px){.tu-note b{font-size:84px}.tu-gauge{height:150px}.tu-hint{display:none}}
 /* hojas */
 .sheet{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;justify-content:flex-end}
 .sheet[hidden]{display:none}
@@ -181,11 +206,12 @@ svg.f{fill:currentColor;stroke:none}
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
   <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.6 7.6L20 18M8.6 16.4L20 6"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-fork" viewBox="0 0 24 24"><path d="M8 2v8a4 4 0 0 0 8 0V2M12 14v8M9.5 22h5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
 </svg>
 
 <section id="lib" class="screen">
-  <header class="bar"><h1>Maqueta</h1><button class="ib" id="bSet" aria-label="Ajustes"><svg class="i"><use href="#i-set"/></svg></button></header>
+  <header class="bar"><h1>Maqueta</h1><button class="ib" id="bTune" aria-label="Afinador"><svg class="i"><use href="#i-fork"/></svg></button><button class="ib" id="bSet" aria-label="Ajustes"><svg class="i"><use href="#i-set"/></svg></button></header>
   <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Buscar en títulos, letras y etiquetas" autocomplete="off"></div>
   <div id="syncBar" class="syncbar"></div>
   <div class="chips" id="tagChips"></div>
@@ -201,6 +227,7 @@ svg.f{fill:currentColor;stroke:none}
   <header class="bar" style="padding-left:4px">
     <button class="ib" id="bBack" aria-label="Volver"><svg class="i"><use href="#i-back"/></svg></button>
     <input class="title-in" id="ideaTitle" type="text" aria-label="Título" autocomplete="off">
+    <button class="ib" id="bTune2" aria-label="Afinador"><svg class="i"><use href="#i-fork"/></svg></button>
     <button class="ib" id="bIdeaMenu" aria-label="Más opciones"><svg class="i"><use href="#i-more"/></svg></button>
   </header>
   <nav class="tabs"><button data-tab="pistas" class="on">Pistas</button><button data-tab="notas">Letra y notas</button></nav>
@@ -234,8 +261,26 @@ svg.f{fill:currentColor;stroke:none}
   </div>
 </section>
 
+<section id="tuner" class="screen" hidden>
+  <header class="bar" style="padding-left:4px">
+    <button class="ib" id="tuBack" aria-label="Volver"><svg class="i"><use href="#i-back"/></svg></button>
+    <h1 style="font-size:21px">Afinador</h1>
+    <div class="aref"><button id="aDn" aria-label="Bajar referencia"><svg class="i"><use href="#i-minus"/></svg></button><span id="aVal">La 440</span><button id="aUp" aria-label="Subir referencia"><svg class="i"><use href="#i-plus"/></svg></button></div>
+  </header>
+  <div class="chips" id="tuPresets"></div>
+  <div class="tu-main">
+    <div class="tu-note" id="tuNoteBox"><b id="tuNote">—</b><sub id="tuOct"></sub></div>
+    <div class="tu-sub" id="tuSub">Tocá una cuerda</div>
+    <div class="tu-gauge"><canvas id="tuCv"></canvas></div>
+    <div class="tu-read"><span id="tuCents">— ¢</span><span id="tuHz">— Hz</span></div>
+  </div>
+  <div class="tu-strings" id="tuStrings"></div>
+  <p class="hint tu-hint" id="tuHint">Tocá una cuerda sola y dejala sonar. Cuando las rayas se quedan quietas y todo se pone verde, está afinada. Tocá un círculo para fijar esa cuerda.</p>
+</section>
+
 <div class="sheet" id="sheet" hidden><div class="sheet-bg" id="sheetBg"></div><div class="sheet-card" id="sheetCard" role="dialog" aria-modal="true"></div></div>
 <div id="toast" hidden><span id="toastMsg"></span><button id="toastAct" hidden></button></div>
+<script src="tuner.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
