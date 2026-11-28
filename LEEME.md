@@ -42,3 +42,9 @@ y en el celular abrí `http://localhost:8080`.
 ## Archivos
 index.html · app.js · rec-worklet.js (captura del micrófono) · sw.js (modo sin conexión)
 manifest.webmanifest · íconos. Si cambiás algo, subí `VERSION` en sw.js.
+
+## Guardar en una carpeta del teléfono (recomendado)
+Ajustes → Carpeta en el teléfono → Elegir carpeta… y creá una nueva (ej. Música/Maqueta).
+Cada idea queda en su subcarpeta con las tomas en WAV e idea.json. Si borrás los datos del
+navegador o reinstalás la app, elegí la misma carpeta y se recupera todo automáticamente.
+Requiere Chrome 132 o más nuevo en Android.

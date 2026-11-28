@@ -42,6 +42,12 @@ svg.f{fill:currentColor;stroke:none}
 .chip{flex:none;height:34px;padding:0 14px;border-radius:17px;background:var(--panel2);font-size:14px;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .chip.on{background:var(--ink);color:var(--bg)}
 .chip i{width:8px;height:8px;border-radius:50%;display:block}
+/* estado de la carpeta */
+.syncbar{display:flex;align-items:center;gap:10px;margin:0 16px 8px;padding:0 4px 0 12px;min-height:40px;border-radius:12px;font-size:13px;color:var(--mut)}
+.syncbar i{width:8px;height:8px;border-radius:50%;flex:none;background:#7bdcb5}
+.syncbar.warn{background:#f5c84c14;color:var(--ink)}.syncbar.warn i{background:#f5c84c}
+.syncbar span{flex:1}
+.syncbar button{height:36px;padding:0 12px;border-radius:10px;background:var(--ink);color:var(--bg);font-weight:600;font-size:13px;flex:none}
 #list{flex:1;overflow-y:auto;padding:4px 12px calc(120px + var(--sa-b));margin:0;list-style:none}
 .card{background:var(--panel);border-radius:16px;padding:14px 16px;margin-bottom:10px;display:grid;grid-template-columns:minmax(0,1fr) 84px;gap:4px 12px;align-items:center}
 .card:active{background:var(--panel2)}
@@ -181,6 +187,7 @@ svg.f{fill:currentColor;stroke:none}
 <section id="lib" class="screen">
   <header class="bar"><h1>Maqueta</h1><button class="ib" id="bSet" aria-label="Ajustes"><svg class="i"><use href="#i-set"/></svg></button></header>
   <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Buscar en títulos, letras y etiquetas" autocomplete="off"></div>
+  <div id="syncBar" class="syncbar"></div>
   <div class="chips" id="tagChips"></div>
   <ul id="list"></ul>
   <div class="empty" id="libEmpty" hidden><div><b>Todavía no hay ideas</b>Tocá el botón rojo y cantá lo que se te ocurra.<br>Después la ordenás en capas y secciones.</div></div>

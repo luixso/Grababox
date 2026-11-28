@@ -27,8 +27,13 @@ const DB = {
   db: null,
   open() {
     return new Promise((res, rej) => {
-      const r = indexedDB.open('maqueta', 1);
-      r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('ideas', { keyPath: 'id' }); d.createObjectStore('audio'); };
+      const r = indexedDB.open('maqueta', 2);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        if (!d.objectStoreNames.contains('ideas')) d.createObjectStore('ideas', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('audio')) d.createObjectStore('audio');
+        if (!d.objectStoreNames.contains('meta')) d.createObjectStore('meta');
+      };
       r.onsuccess = () => { this.db = r.result; res(); };
       r.onerror = () => rej(r.error);
     });
@@ -48,7 +53,189 @@ const DB = {
   getA(id) { return this.run('audio', 'readonly', (s) => s.get(id)); },
   putA(id, v) { return this.run('audio', 'readwrite', (s) => { s.put(v, id); }); },
   delA(id) { return this.run('audio', 'readwrite', (s) => { s.delete(id); }); },
+  getM(k) { return this.run('meta', 'readonly', (s) => s.get(k)); },
+  putM(k, v) { return this.run('meta', 'readwrite', (s) => { s.put(v, k); }); },
+  delM(k) { return this.run('meta', 'readwrite', (s) => { s.delete(k); }); },
 };
+
+// ───────────────────────── carpeta del teléfono
+// Cada idea se guarda en una subcarpeta "Título [id]" con idea.json y una toma .wav por cada audio.
+// La base del navegador es la copia de trabajo; la carpeta es la copia que sobrevive a borrar los datos.
+const FS = {
+  dir: null, state: 'none', names: new Map(), q: Promise.resolve(), timers: new Map(), last: 0, err: '',
+  supported: typeof window.showDirectoryPicker === 'function',
+  async init() {
+    if (!this.supported) { this.state = 'unsupported'; return; }
+    let h = null; try { h = await DB.getM('dir'); } catch (e) {}
+    if (!h) { this.state = 'none'; return; }
+    this.dir = h;
+    let p = 'prompt'; try { p = await h.queryPermission({ mode: 'readwrite' }); } catch (e) {}
+    if (p === 'granted') await this.connect(h); else this.state = 'prompt';
+  },
+  async pick() {
+    let h;
+    try { h = await window.showDirectoryPicker({ id: 'maqueta', mode: 'readwrite', startIn: 'music' }); }
+    catch (e) {
+      if (e.name === 'AbortError') return false;
+      h = await window.showDirectoryPicker({ mode: 'readwrite' });
+    }
+    await DB.putM('dir', h);
+    await this.connect(h);
+    return true;
+  },
+  async reconnect() {
+    if (!this.dir) return this.pick();
+    const p = await this.dir.requestPermission({ mode: 'readwrite' });
+    if (p === 'granted') { await this.connect(this.dir); return true; }
+    return false;
+  },
+  async forget() { this.dir = null; this.state = 'none'; this.names.clear(); await DB.delM('dir'); uiSync(); },
+  async connect(h) {
+    this.dir = h; this.state = 'ok'; this.err = '';
+    await this.scan();
+    const n = await this.importMissing();
+    if (n) { renderLib(); toast(n === 1 ? 'Se recuperó 1 idea de la carpeta' : `Se recuperaron ${n} ideas de la carpeta`); }
+    await this.syncAll();
+    uiSync();
+  },
+  async scan() {
+    this.names.clear();
+    for await (const [name, h] of this.dir.entries()) {
+      const m = h.kind === 'directory' && name.match(/\[([a-z0-9]+)\]$/);
+      if (m) this.names.set(m[1], name);
+    }
+  },
+  run(fn) {
+    this.q = this.q.then(fn).then(() => { this.last = Date.now(); uiSync(); }).catch((e) => {
+      console.warn('carpeta', e);
+      if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) this.state = 'prompt';
+      else if (e && e.name === 'NotFoundError') { this.state = 'prompt'; this.err = 'No encuentro la carpeta: elegila de nuevo.'; }
+      else this.err = 'Error al guardar en la carpeta: ' + (e && e.message || e);
+      uiSync();
+    });
+    return this.q;
+  },
+  wanted(i) { return (i.title || 'Idea').replace(/[\\/:*?"<>|\[\]]/g, '-').replace(/\s+/g, ' ').trim().slice(0, 48) + ' [' + i.id + ']'; },
+  folderName(i) {
+    let n = this.names.get(i.id);
+    if (!n) { n = this.wanted(i); this.names.set(i.id, n); }
+    return n;
+  },
+  // guardar con una pequeña espera, para no escribir en cada tecla
+  later(i, ms = 1200) {
+    if (this.state !== 'ok') return;
+    clearTimeout(this.timers.get(i.id));
+    this.timers.set(i.id, setTimeout(() => { this.timers.delete(i.id); this.saveIdea(i); }, ms));
+  },
+  saveIdea(i) {
+    if (this.state !== 'ok') return Promise.resolve();
+    return this.run(async () => {
+      let d = await this.dir.getDirectoryHandle(this.folderName(i), { create: true });
+      const want = this.wanted(i);
+      if (this.names.get(i.id) !== want && typeof d.move === 'function') {   // si cambiaste el título, renombrar la subcarpeta
+        try { await d.move(want); this.names.set(i.id, want); d = await this.dir.getDirectoryHandle(want); } catch (e) {}
+      }
+      const keys = new Set(allClips(i).map((c) => c.audio));
+      const have = new Set();
+      for await (const [name] of d.entries()) have.add(name);
+      for (const k of keys) {
+        if (have.has(k + '.wav')) continue;
+        const a = await DB.getA(k);
+        if (a) await writeFile(d, k + '.wav', wavFromPcm(a));
+      }
+      await writeFile(d, 'idea.json', new Blob([JSON.stringify(i, (k, v) => (k === '_hit' ? undefined : v), 1)], { type: 'application/json' }));
+      for (const name of have) if (name.endsWith('.wav') && !keys.has(name.slice(0, -4))) await d.removeEntry(name).catch(() => {});
+    });
+  },
+  deleteIdea(i) {
+    if (this.state !== 'ok') return;
+    const n = this.names.get(i.id); if (!n) return;
+    this.names.delete(i.id);
+    return this.run(() => this.dir.removeEntry(n, { recursive: true }).catch(() => {}));
+  },
+  syncAll() { return Promise.all(ideas.map((i) => this.saveIdea(i))); },
+  // trae de la carpeta las ideas que faltan o que están más nuevas allá
+  async importMissing() {
+    let n = 0;
+    for (const [id, name] of this.names) {
+      try {
+        const d = await this.dir.getDirectoryHandle(name);
+        const j = migrate(JSON.parse(await (await (await d.getFileHandle('idea.json')).getFile()).text()));
+        const local = ideas.find((x) => x.id === j.id);
+        if (local && (local.updated || 0) >= (j.updated || 0)) continue;
+        for (const k of new Set(allClips(j).map((c) => c.audio))) {
+          if (await DB.getA(k)) continue;
+          const f = await (await d.getFileHandle(k + '.wav')).getFile();
+          await DB.putA(k, parseWav(await f.arrayBuffer()));
+        }
+        await DB.put(j);
+        const at = ideas.findIndex((x) => x.id === j.id);
+        if (at < 0) ideas.push(j); else ideas[at] = j;
+        n++;
+      } catch (e) { console.warn('no se pudo importar', name, e); }
+    }
+    return n;
+  },
+};
+async function writeFile(dir, name, blob) {
+  const fh = await dir.getFileHandle(name, { create: true });
+  const w = await fh.createWritable();
+  await w.write(blob);
+  await w.close();
+}
+function wavFromPcm(a) {
+  const pcm = new Int16Array(a.pcm), n = pcm.length, h = new DataView(new ArrayBuffer(44));
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) h.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); h.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true);
+  h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, a.sr, true); h.setUint32(28, a.sr * 2, true);
+  h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, n * 2, true);
+  return new Blob([h.buffer, pcm.buffer], { type: 'audio/wav' });
+}
+function parseWav(buf) {
+  const v = new DataView(buf); let o = 12, sr = 48000, ch = 1, data = null;
+  while (o + 8 <= v.byteLength) {
+    const id = String.fromCharCode(v.getUint8(o), v.getUint8(o + 1), v.getUint8(o + 2), v.getUint8(o + 3)), len = v.getUint32(o + 4, true);
+    if (id === 'fmt ') { ch = v.getUint16(o + 10, true); sr = v.getUint32(o + 12, true); }
+    if (id === 'data') { data = [o + 8, Math.min(len, v.byteLength - o - 8)]; break; }
+    o += 8 + len + (len & 1);
+  }
+  if (!data) throw new Error('WAV sin datos');
+  const all = new Int16Array(buf.slice(data[0], data[0] + (data[1] & ~1)));
+  if (ch === 1) return { pcm: all.buffer, sr };
+  const mono = new Int16Array(Math.floor(all.length / ch));
+  for (let i = 0; i < mono.length; i++) mono[i] = all[i * ch];
+  return { pcm: mono.buffer, sr };
+}
+function uiSync() {
+  const el = document.getElementById('syncBar'); if (!el) return;
+  const name = FS.dir ? FS.dir.name : '';
+  let txt, cls, act = '';
+  if (FS.state === 'ok') { cls = FS.err ? 'warn' : 'ok'; txt = FS.err || `Guardando en la carpeta “${name}”`; }
+  else if (FS.state === 'prompt') { cls = 'warn'; txt = FS.err || `La carpeta “${name}” necesita permiso de nuevo`; act = 'Reconectar'; }
+  else if (FS.state === 'unsupported') { cls = 'warn'; txt = 'Este navegador no puede guardar en carpetas: actualizá Chrome'; }
+  else { cls = 'warn'; txt = 'Las ideas solo están en el navegador'; act = 'Elegir carpeta'; }
+  el.className = 'syncbar ' + cls;
+  el.innerHTML = `<i></i><span>${esc(txt)}</span>${act ? `<button id="syncAct">${act}</button>` : ''}`;
+  const b = el.querySelector('#syncAct');
+  if (b) b.onclick = () => folderAction();
+  const sf = document.getElementById('sFolder'); if (sf) sf.innerHTML = folderHtml();
+}
+async function folderAction(kind) {
+  try {
+    const ok = kind === 'pick' || FS.state !== 'prompt' ? await FS.pick() : await FS.reconnect();
+    if (ok) toast('Listo: las ideas se guardan en la carpeta');
+  } catch (e) { toast('No se pudo usar esa carpeta. Probá crear una nueva dentro de Música o Documentos.'); }
+  uiSync();
+}
+function folderHtml() {
+  const name = FS.dir ? esc(FS.dir.name) : '';
+  if (FS.state === 'unsupported') return `<p class="hint" style="margin-top:0">Tu navegador no permite guardar en carpetas del teléfono. Actualizá Chrome (versión 132 o más nueva).</p>`;
+  if (FS.state === 'ok') return `<p class="hint" style="margin-top:0">Guardando en <b>${name}</b>${FS.last ? ' · última copia ' + new Date(FS.last).toLocaleTimeString().slice(0, 5) : ''}.${FS.err ? ' ' + esc(FS.err) : ''}</p>
+    <div class="btns"><button class="btn" id="fSyncNow">Guardar todo ahora</button><button class="btn" id="fChange">Cambiar carpeta</button></div>
+    <button class="btn wide dan" id="fForget" style="margin-top:8px">Dejar de usar la carpeta</button>`;
+  if (FS.state === 'prompt') return `<p class="hint" style="margin-top:0">Android pide confirmar el permiso de <b>${name}</b> otra vez.</p><button class="btn wide pri" id="fReconn">Reconectar carpeta</button><button class="btn wide" id="fChange" style="margin-top:8px">Elegir otra carpeta</button>`;
+  return `<button class="btn wide pri" id="fPick">Elegir carpeta…</button>`;
+}
 
 // ───────────────────────── estado
 let ideas = [];
@@ -401,6 +588,7 @@ async function saveIdea(i = cur) {
   await DB.put(i);
   const k = ideas.findIndex((x) => x.id === i.id);
   if (k < 0) ideas.push(i); else ideas[k] = i;
+  FS.later(i);
 }
 function overview(i) {
   const N = 40, d = i.dur || ideaDur(i), w = new Array(N).fill(0);
@@ -1177,6 +1365,7 @@ $('#bIdeaMenu').onclick = () => {
       for (const k of new Set([...allClips(i).map((c) => c.audio), ...sessionAudio])) await DB.delA(k);
       sessionAudio.clear();
       await DB.del(i.id);
+      clearTimeout(FS.timers.get(i.id)); FS.deleteIdea(i);
       ideas = ideas.filter((x) => x.id !== i.id);
       i.tracks = []; cur = i;
       stopPlay(); releaseMic();
@@ -1198,6 +1387,9 @@ $('#bSet').onclick = async () => {
   const autoSync = Math.round(autoLag() * 1000);
   const syncV = () => st.syncMs ?? autoSync;
   sheet(`<h2>Ajustes</h2>
+    <div class="sec">Carpeta en el teléfono</div>
+    <div id="sFolder">${folderHtml()}</div>
+    <p class="hint">Cada idea se guarda en su propia subcarpeta, con las tomas en WAV (se pueden abrir con cualquier app) y un archivo idea.json con pistas, marcadores, letra y notas. Si borrás los datos del navegador o reinstalás, elegís la misma carpeta y se recupera todo. En Android, creá una carpeta nueva (por ejemplo Música/Maqueta): no deja usar la raíz ni Descargas directamente.</p>
     <div class="sec">Calidad de grabación</div>${segB('q', [['alta', 'Alta (48 kHz)'], ['estandar', 'Estándar (24 kHz)']], st.quality)}
     <p class="hint">Estándar ocupa la mitad y alcanza para voz y bocetos. Alta conviene para instrumentos.</p>
     <div class="sec">Compensación de latencia al grabar</div>
@@ -1209,9 +1401,16 @@ $('#bSet').onclick = async () => {
     <div class="btns" style="margin-top:6px"><button class="btn" id="sSyncAuto">Auto (${autoSync} ms)</button><button class="btn pri" id="sTest">Probar</button></div>
     <div id="sFlash" hidden style="display:flex;align-items:center;gap:14px;margin-top:10px"><i id="sDot" style="width:44px;height:44px;border-radius:50%;background:var(--panel2);flex:none;display:block"></i><span class="hint" style="margin:0">Mové la barra hasta que el círculo se encienda justo cuando escuchás el click.</span></div>
     <p class="hint">Si el cursor llega antes que el golpe que escuchás, subí el valor. Con auriculares Bluetooth suele estar entre 150 y 300 ms; conviene probarlo con los mismos auriculares con los que tocás.</p>
-    <div class="sec">Almacenamiento</div><p class="hint" style="margin-top:0">${esc(est)} ${pers ? 'Protegido: el navegador no lo borrará solo.' : 'Exportá en WAV lo que no quieras perder.'}</p>
-    <p class="hint">Todo se guarda en este teléfono, sin cuenta ni internet. Si borrás los datos del navegador o desinstalás, se pierden las ideas.</p>`, (r) => {
+    <p class="hint">Espacio del navegador: ${esc(est)} ${pers ? 'Protegido: el navegador no lo borrará solo.' : ''}</p>`, (r) => {
     bindSeg(r, 'q', (v) => { st.quality = v; saveSt(); });
+    r.querySelector('#sFolder').onclick = async (e) => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.id === 'fPick' || b.id === 'fChange') await folderAction('pick');
+      else if (b.id === 'fReconn') await folderAction();
+      else if (b.id === 'fSyncNow') { await FS.syncAll(); toast('Todo guardado en la carpeta'); }
+      else if (b.id === 'fForget') { if (b.classList.contains('arm')) { await FS.forget(); toast('La carpeta ya no se usa. Los archivos siguen ahí.'); } else { b.classList.add('arm'); b.textContent = 'Tocá de nuevo para confirmar'; } }
+      uiSync();
+    };
     r.querySelector('#sLat').oninput = (e) => { st.latencyMs = +e.target.value; r.querySelector('#sLatO').textContent = st.latencyMs + ' ms'; r.querySelector('#sAuto').textContent = 'Volver a automática (' + auto + ' ms)'; saveSt(); };
     r.querySelector('#sSync').oninput = (e) => { st.syncMs = +e.target.value; r.querySelector('#sSyncO').textContent = st.syncMs + ' ms'; saveSt(); };
     r.querySelector('#sSyncAuto').onclick = (e) => { st.syncMs = null; saveSt(); r.querySelector('#sSync').value = autoSync; r.querySelector('#sSyncO').textContent = autoSync + ' ms'; };
@@ -1320,11 +1519,11 @@ function toast(msg, act, fn, ms = 2600) {
 window.addEventListener('resize', () => { if (cur) { layout(); draw(); } });
 document.addEventListener('visibilitychange', () => { if (document.hidden && cur) saveIdea(); });
 (async () => {
-  try { await DB.open(); ideas = (await DB.all()).map(migrate); }
+  try { await DB.open(); ideas = (await DB.all()).map(migrate); await FS.init(); }
   catch (e) { toast('Este navegador no permite guardar datos.'); }
-  renderLib();
+  renderLib(); uiSync();
   requestAnimationFrame(frame);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected() };
+  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib };
 })();
 }
