@@ -1,0 +1,38 @@
+# Maqueta — grabador de ideas musicales (PWA)
+
+App web instalable para Android: grabación multipista en capas, marcadores de sección,
+letra/acordes/notas por idea, recorte, metrónomo con cuenta previa y exportación a WAV.
+Todo queda guardado en el teléfono (IndexedDB), funciona sin internet una vez instalada.
+
+## Cómo instalarla en el celular
+El micrófono solo funciona en una página servida por **HTTPS** (o localhost).
+
+**Opción A — GitHub Pages (la más simple)**
+1. Creá un repo (ej. `maqueta`) y subí todos estos archivos a la raíz.
+2. Settings → Pages → Branch `main` / root → Save.
+3. Abrí `https://TU_USUARIO.github.io/maqueta/` en Chrome del celular.
+4. Menú ⋮ → **Instalar app** (o "Agregar a pantalla principal").
+
+**Opción B — tu servidor casero**
+Servila con Caddy (HTTPS automático) o detrás de un proxy con certificado:
+    caddy file-server --root /ruta/a/maqueta --domain maqueta.tudominio
+
+**Opción C — prueba rápida por USB sin certificado**
+    python3 -m http.server 8080          # en la PC, dentro de esta carpeta
+    adb reverse tcp:8080 tcp:8080        # con el celular conectado
+y en el celular abrí `http://localhost:8080`.
+
+## Uso rápido
+- Botón rojo de la biblioteca: crea una idea y empieza a grabar al instante.
+- Dentro de una idea, cada grabación se suma como capa nueva escuchando las anteriores.
+  Con auriculares el click y las otras pistas no se cuelan en la toma.
+- Bandera: agrega un marcador (Intro, Estrofa, Estribillo…). Tocá su etiqueta para editarlo.
+- Flechas circulares: repite la sección donde está el cursor.
+- Tocá el nombre de una pista: volumen, recorte (inicio/final en el cursor), mover, exportar.
+- M / S en cada pista: silenciar / solo.
+- Pellizcá la línea de tiempo (o usá − / +) para hacer zoom.
+- Si las capas quedan corridas: Ajustes → Compensación de latencia.
+
+## Archivos
+index.html · app.js · rec-worklet.js (captura del micrófono) · sw.js (modo sin conexión)
+manifest.webmanifest · íconos. Si cambiás algo, subí `VERSION` en sw.js.
