@@ -39,6 +39,8 @@ y en el celular abrí `http://localhost:8080`.
 - Pellizcá la línea de tiempo (o usá − / +) para hacer zoom.
 - Afinador (diapasón arriba): guitarra, drop D, medio tono abajo, bajo o cromático; La de referencia
   ajustable. Verde y rayas quietas = afinada. Tocá un círculo para fijar una cuerda.
+- Parlante (arriba en cada idea): volumen de escucha hasta ×4 con limitador y nivelación de tomas
+  bajas. No modifica las grabaciones.
 - Si las capas quedan corridas: Ajustes → Compensación de latencia.
 
 ## Archivos

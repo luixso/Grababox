@@ -17,7 +17,7 @@ const fmtDur = (s) => { s = Math.round(s); return Math.floor(s / 60) + ':' + Str
 const fmtDate = (ts) => { const d = new Date(ts); return d.getDate() + ' ' + MESES[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 
 // ───────────────────────── ajustes (por dispositivo)
-const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true, a4: 440, tunePreset: 'std' };
+const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true, a4: 440, tunePreset: 'std', playVol: 2, level: true };
 let st = { ...DEF };
 try { Object.assign(st, JSON.parse(localStorage.getItem('maqueta.st') || '{}')); } catch (e) {}
 const saveSt = () => { try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} };
@@ -294,7 +294,12 @@ const A = {
   ensure() {
     if (!this.ctx) {
       this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
-      this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination);
+      // salida de escucha: pistas → refuerzo de volumen → limitador → parlante (no toca lo grabado)
+      this.master = this.ctx.createGain();
+      this.boost = this.ctx.createGain(); this.boost.gain.value = st.playVol;
+      this.lim = this.ctx.createDynamicsCompressor();
+      this.lim.threshold.value = -2; this.lim.knee.value = 2; this.lim.ratio.value = 20; this.lim.attack.value = 0.002; this.lim.release.value = 0.12;
+      this.master.connect(this.boost); this.boost.connect(this.lim); this.lim.connect(this.ctx.destination);
       this.metroOut = this.ctx.createGain(); this.metroOut.connect(this.ctx.destination);
       this.noise = this.ctx.createBuffer(1, 2048, this.ctx.sampleRate);
       const d = this.noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length) ** 3;
@@ -343,6 +348,16 @@ async function loadAudio(key) {
   peaks.set(key, calcPeaks(f, rec.sr));
   return b;
 }
+// nivelación al escuchar: cada toma se sube hasta un pico de 0,8 (máximo ×6); nunca se baja ni se modifica el archivo
+const levels = new Map();
+function levelOf(key) {
+  if (!st.level) return 1;
+  if (levels.has(key)) return levels.get(key);
+  const p = peaks.get(key); if (!p) return 1;
+  let m = 0; for (let i = 0; i < p.length; i++) if (p[i] > m) m = p[i];
+  const g = clamp(0.8 / Math.max(m, 1e-4), 1, 6);
+  levels.set(key, g); return g;
+}
 function calcPeaks(f, sr) {
   const blk = sr / PPS, n = Math.ceil(f.length / blk), p = new Float32Array(n);
   for (let k = 0; k < n; k++) {
@@ -370,7 +385,8 @@ function scheduleSeg(seg) {
     const x = Math.max(a, seg.t0), y = Math.min(e, seg.t1);
     if (y - x < 0.005) continue;
     const s = c.createBufferSource(); s.buffer = b;
-    s.connect(A.gainFor(t));
+    const lv = c.createGain(); lv.gain.value = levelOf(k.audio);
+    s.connect(lv); lv.connect(A.gainFor(t));
     s.start(seg.c0 + (x - seg.t0), k.trimStart + (x - a), y - x);
     T.srcs.push(s);
   }
@@ -1439,9 +1455,9 @@ $('#bSet').onclick = async () => {
 
 // ───────────────────────── exportar
 async function mixdown() {
-  return render(cur.tracks.filter(audible).flatMap((t) => t.clips.map((c) => ({ c, gain: t.gain }))), 0, ideaDur());
+  return render(cur.tracks.filter(audible).flatMap((t) => t.clips.map((c) => ({ c, gain: t.gain * levelOf(c.audio) }))), 0, ideaDur(), true);
 }
-async function render(items, start, end) {
+async function render(items, start, end, normalize = false) {
   if (end - start < 0.05 || !items.length) { toast('No hay audio para exportar'); return null; }
   await Promise.all(items.map((x) => loadAudio(x.c.audio)));
   const sr = 48000;
@@ -1455,7 +1471,7 @@ async function render(items, start, end) {
   const out = await oc.startRendering();
   const L = out.getChannelData(0), Rr = out.getChannelData(1);
   let pk = 0; for (let i = 0; i < L.length; i++) pk = Math.max(pk, Math.abs(L[i]));
-  if (pk > 0.98) { const k = 0.98 / pk; for (let i = 0; i < L.length; i++) { L[i] *= k; Rr[i] *= k; } }
+  if (pk > 0.98 || (normalize && pk > 0)) { const k = 0.98 / pk; for (let i = 0; i < L.length; i++) { L[i] *= k; Rr[i] *= k; } }
   return wavBlob([L, Rr], sr);
 }
 function wavBlob(chs, sr) {
@@ -1505,6 +1521,23 @@ $('#list').onclick = (e) => { const li = e.target.closest('[data-id]'); if (!li)
 $('#bNew').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); openIdea(i); };
 $('#bQuick').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); await openIdea(i); const ci = st.countIn; st.countIn = 0; await startRec(); st.countIn = ci; };
 $('#bBack').onclick = () => history.back();
+
+// ───────────────────────── volumen de escucha
+function volSheet() {
+  const pct = () => Math.round(st.playVol * 100) + '%';
+  sheet(`<h2>Volumen de escucha</h2>
+    <div class="rng"><input type="range" id="vVol" min="1" max="4" step="0.05" value="${st.playVol}" aria-label="Volumen de escucha"><output id="vVolO">${pct()}</output></div>
+    <div class="seg" style="margin-top:10px">${[[1, 'Normal'], [2, '×2'], [3, '×3'], [4, 'Máximo']].map(([v, l]) => `<button data-v="${v}" class="${st.playVol === v ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div style="margin-top:10px">${tog('vLev', st.level, 'Nivelar tomas bajas automáticamente')}</div>
+    <p class="hint">Solo cambia lo que escuchás: las grabaciones quedan intactas, con su calidad original. Un limitador evita que suene saturado aunque subas mucho. “Nivelar” sube cada toma floja hasta un nivel parejo, y también se aplica al exportar la mezcla (que además sale normalizada). Acordate de subir también el volumen multimedia del teléfono.</p>`, (r) => {
+    const set = (v) => { st.playVol = clamp(+v, 1, 4); saveSt(); r.querySelector('#vVol').value = st.playVol; r.querySelector('#vVolO').textContent = pct(); if (A.boost) A.boost.gain.setTargetAtTime(st.playVol, A.ctx.currentTime, 0.02); uiVol(); };
+    r.querySelector('#vVol').oninput = (e) => { set(e.target.value); r.querySelectorAll('.seg button').forEach((b) => b.classList.remove('on')); };
+    r.querySelector('.seg').onclick = (e) => { const b = e.target.closest('[data-v]'); if (!b) return; r.querySelectorAll('.seg button').forEach((x) => x.classList.toggle('on', x === b)); set(b.dataset.v); };
+    bindTog(r, 'vLev', (v) => { st.level = v; saveSt(); levels.clear(); if (T.playing && !R.on) startPlay(posNow()); });
+  });
+}
+function uiVol() { const b = $('#bVol'); if (b) b.querySelector('small').textContent = '×' + (Math.round(st.playVol * 10) / 10); }
+$('#bVol').onclick = volSheet;
 
 // ───────────────────────── afinador
 const NOTE_S = ['Do', 'Do#', 'Re', 'Re#', 'Mi', 'Fa', 'Fa#', 'Sol', 'Sol#', 'La', 'La#', 'Si'];
@@ -1687,9 +1720,9 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cur
 (async () => {
   try { await DB.open(); ideas = (await DB.all()).map(migrate); await FS.init(); }
   catch (e) { toast('Este navegador no permite guardar datos.'); }
-  renderLib(); uiSync();
+  renderLib(); uiSync(); uiVol();
   requestAnimationFrame(frame);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib, TU };
+  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib, TU, A, levelOf };
 })();
 }

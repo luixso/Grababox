@@ -33,6 +33,7 @@ svg.f{fill:currentColor;stroke:none}
 .bar h1{font-size:26px;margin:0;flex:1;letter-spacing:-.01em}
 .ib{width:44px;height:44px;display:grid;place-items:center;border-radius:12px;color:var(--ink)}
 .ib:active{background:var(--panel2)}
+.ib.vb{position:relative}.ib.vb small{position:absolute;right:1px;bottom:3px;font-size:10px;font-weight:700;color:var(--acc)}
 /* biblioteca */
 .search{padding:0 16px 8px;position:relative}
 .search input{width:100%;height:46px;border-radius:12px;border:1px solid var(--line);background:var(--panel);padding:0 14px 0 42px;font-size:16px}
@@ -168,7 +169,7 @@ svg.f{fill:currentColor;stroke:none}
 .rng{display:flex;align-items:center;gap:12px}
 .rng input{flex:1;accent-color:var(--acc);height:30px}
 .rng output{width:66px;white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums;color:var(--mut)}
-.tog{display:flex;justify-content:space-between;align-items:center;min-height:50px;width:100%;font-size:16px}
+.tog{display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:50px;width:100%;font-size:16px;text-align:left}
 .tog i{width:46px;height:28px;border-radius:14px;background:var(--panel2);position:relative;flex:none}
 .tog i:after{content:"";position:absolute;left:3px;top:3px;width:22px;height:22px;border-radius:50%;background:var(--mut);transition:left .15s}
 .tog.on i{background:var(--acc)}.tog.on i:after{left:21px;background:#fff}
@@ -206,6 +207,7 @@ svg.f{fill:currentColor;stroke:none}
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
   <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.6 7.6L20 18M8.6 16.4L20 6"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="i-vol" viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19.5 5.5a9 9 0 0 1 0 13"/></symbol>
   <symbol id="i-fork" viewBox="0 0 24 24"><path d="M8 2v8a4 4 0 0 0 8 0V2M12 14v8M9.5 22h5"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
 </svg>
@@ -227,6 +229,7 @@ svg.f{fill:currentColor;stroke:none}
   <header class="bar" style="padding-left:4px">
     <button class="ib" id="bBack" aria-label="Volver"><svg class="i"><use href="#i-back"/></svg></button>
     <input class="title-in" id="ideaTitle" type="text" aria-label="Título" autocomplete="off">
+    <button class="ib vb" id="bVol" aria-label="Volumen de escucha"><svg class="i"><use href="#i-vol"/></svg><small>×2</small></button>
     <button class="ib" id="bTune2" aria-label="Afinador"><svg class="i"><use href="#i-fork"/></svg></button>
     <button class="ib" id="bIdeaMenu" aria-label="Más opciones"><svg class="i"><use href="#i-more"/></svg></button>
   </header>
