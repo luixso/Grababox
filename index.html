@@ -73,6 +73,11 @@ svg.f{fill:currentColor;stroke:none}
 .tools .chips{flex:1;padding-bottom:0;min-height:44px;align-items:center}
 .zoom{display:flex;gap:4px;flex:none}
 .zoom button{width:44px;height:44px;border-radius:12px;background:var(--panel);display:grid;place-items:center}
+.zoom button:disabled{opacity:.3}
+.tools.ed #zIn,.tools.ed #zOut{display:none}
+.eb{flex:none;height:44px;min-width:44px;padding:0 10px;border-radius:12px;background:var(--panel2);display:flex;align-items:center;justify-content:center;gap:6px;font-size:15px;font-weight:600}
+.eb:first-child{background:var(--ink);color:var(--bg);padding:0 14px}
+.eb svg{width:20px;height:20px}
 .tlwrap{flex:1;position:relative;display:flex;min-height:0}
 .transport{background:var(--panel);padding:8px 10px calc(10px + var(--sa-b))}
 .readout{display:flex;align-items:baseline;gap:12px;padding:0 6px 6px;font-variant-numeric:tabular-nums}
@@ -165,6 +170,8 @@ svg.f{fill:currentColor;stroke:none}
   <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></symbol>
   <symbol id="i-share" viewBox="0 0 24 24"><circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></symbol>
+  <symbol id="i-cut" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M8.6 7.6L20 18M8.6 16.4L20 6"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
 </svg>
 
@@ -188,7 +195,7 @@ svg.f{fill:currentColor;stroke:none}
   </header>
   <nav class="tabs"><button data-tab="pistas" class="on">Pistas</button><button data-tab="notas">Letra y notas</button></nav>
   <div class="pane" id="pistas">
-    <div class="tools"><div class="chips" id="secChips"></div><div class="zoom"><button id="zOut" aria-label="Alejar"><svg class="i"><use href="#i-minus"/></svg></button><button id="zIn" aria-label="Acercar"><svg class="i"><use href="#i-plus"/></svg></button></div></div>
+    <div class="tools"><div class="chips" id="secChips"></div><div class="zoom"><button id="bUndo" aria-label="Deshacer" disabled><svg class="i"><use href="#i-undo"/></svg></button><button id="zOut" aria-label="Alejar"><svg class="i"><use href="#i-minus"/></svg></button><button id="zIn" aria-label="Acercar"><svg class="i"><use href="#i-plus"/></svg></button></div></div>
     <div class="tlwrap">
       <div class="tl" id="tl"><div id="space"><canvas id="cv"></canvas></div></div>
     </div>

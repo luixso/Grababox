@@ -28,7 +28,11 @@ y en el celular abrí `http://localhost:8080`.
   Con auriculares el click y las otras pistas no se cuelan en la toma.
 - Bandera: agrega un marcador (Intro, Estrofa, Estribillo…). Tocá su etiqueta para editarlo.
 - Flechas circulares: repite la sección donde está el cursor.
-- Tocá el nombre de una pista: volumen, recorte (inicio/final en el cursor), mover, exportar.
+- Tocá un fragmento para seleccionarlo: arrastralo para moverlo (también a otra pista),
+  arrastrá sus bordes blancos para recortarlo, y usá Dividir / Duplicar / Borrar de la barra.
+  "⋮" del fragmento: recorte y movimiento fino, imán a los tiempos, pasar a pista nueva, exportar.
+- Flecha de deshacer (arriba a la derecha) revierte cualquier edición.
+- Tocá el nombre de una pista: volumen, color, exportar, duplicar o borrar la pista.
 - M / S en cada pista: silenciar / solo.
 - Pellizcá la línea de tiempo (o usá − / +) para hacer zoom.
 - Si las capas quedan corridas: Ajustes → Compensación de latencia.
