@@ -41,7 +41,12 @@ y en el celular abrí `http://localhost:8080`.
   ajustable. Verde y rayas quietas = afinada. Tocá un círculo para fijar una cuerda.
 - Parlante (arriba en cada idea): volumen de escucha hasta ×4 con limitador y nivelación de tomas
   bajas. No modifica las grabaciones.
-- Si las capas quedan corridas: Ajustes → Compensación de latencia.
+- Micrófono (Ajustes): "Del teléfono" evita el micrófono de auriculares Bluetooth. Si Android no
+  deja elegir, desactivá "Llamadas telefónicas" en los ajustes Bluetooth de los auriculares.
+- Mezcla (botón de deslizadores sobre la línea de tiempo): volumen y paneo de cada pista; la mezcla
+  exportada sale en estéreo.
+- Latencia: Ajustes → Calibrar automáticamente (mide el retraso con 10 clicks). Después de grabar,
+  "Alinear" en el aviso, o en el ⋮ del fragmento: "Al tempo" o "Con otra pista…".
 
 ## Archivos
 index.html · app.js · rec-worklet.js (captura del micrófono) · sw.js (modo sin conexión)

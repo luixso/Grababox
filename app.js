@@ -17,7 +17,7 @@ const fmtDur = (s) => { s = Math.round(s); return Math.floor(s / 60) + ':' + Str
 const fmtDate = (ts) => { const d = new Date(ts); return d.getDate() + ' ' + MESES[d.getMonth()] + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
 
 // ───────────────────────── ajustes (por dispositivo)
-const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true, a4: 440, tunePreset: 'std', playVol: 2, level: true };
+const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true, a4: 440, tunePreset: 'std', playVol: 2, level: true, mic: 'auto' };
 let st = { ...DEF };
 try { Object.assign(st, JSON.parse(localStorage.getItem('maqueta.st') || '{}')); } catch (e) {}
 const saveSt = () => { try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} };
@@ -309,12 +309,20 @@ const A = {
   },
   gainFor(t) {
     let g = this.gains.get(t.id);
-    if (!g) { g = this.ctx.createGain(); g.connect(this.master); this.gains.set(t.id, g); }
+    if (!g) {
+      g = this.ctx.createGain();
+      g._p = this.ctx.createStereoPanner(); g._p.pan.value = t.pan || 0;
+      g.connect(g._p); g._p.connect(this.master); this.gains.set(t.id, g);
+    }
     return g;
   },
   syncGains() {
     if (!this.ctx || !cur) return;
-    for (const t of cur.tracks) this.gainFor(t).gain.setTargetAtTime(audible(t) ? t.gain : 0, this.ctx.currentTime, 0.015);
+    for (const t of cur.tracks) {
+      const g = this.gainFor(t), now = this.ctx.currentTime;
+      g.gain.setTargetAtTime(audible(t) ? t.gain : 0, now, 0.015);
+      g._p.pan.setTargetAtTime(t.pan || 0, now, 0.015);
+    }
   },
   click(time, level) {   // level: 2 acento, 1 pulso, 0 subdivisión
     const c = this.ctx, g = c.createGain(), vol = st.metroVol * [0.35, 0.75, 1][level];
@@ -487,7 +495,7 @@ const R = { stream: null, node: null, src: null, loaded: false, on: false, chunk
 async function ensureMic() {
   const c = A.ensure();
   if (R.stream && R.stream.active && R.node) return;
-  R.stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 } });
+  R.stream = await openMicStream();
   if (!R.loaded) { await c.audioWorklet.addModule('rec-worklet.js'); R.loaded = true; }
   R.src = c.createMediaStreamSource(R.stream);
   R.node = new AudioWorkletNode(c, 'rec', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] });
@@ -495,6 +503,36 @@ async function ensureMic() {
   R.src.connect(R.node); R.node.connect(z); z.connect(c.destination);
   R.node.port.onmessage = (e) => onRecMsg(e.data);
 }
+// ───────── elección del micrófono
+// 'auto' = el del teléfono (evita el de auriculares Bluetooth); 'sistema' = el que elija Android; o la etiqueta de un micrófono.
+const MIC_OPTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 1 };
+const isHeadsetMic = (l) => /bluetooth|headset|hands-?free|auricular|buds|pods|airpods|\bbt\b|sco/i.test(l || '');
+async function listMics() {
+  try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput'); } catch (e) { return []; }
+}
+async function openMicStream() {
+  let s = await navigator.mediaDevices.getUserMedia({ audio: MIC_OPTS });
+  if (st.mic === 'sistema') return s;
+  const mics = await listMics();
+  const curId = s.getAudioTracks()[0].getSettings().deviceId;
+  let want = null;
+  if (st.mic === 'auto') {
+    const curMic = mics.find((d) => d.deviceId === curId);
+    const curLabel = (curMic && curMic.label) || s.getAudioTracks()[0].label;
+    if (isHeadsetMic(curLabel)) want = mics.find((d) => d.label && !isHeadsetMic(d.label) && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  } else {
+    want = mics.find((d) => d.label === st.mic);
+  }
+  if (want && want.deviceId !== curId) {
+    s.getTracks().forEach((t) => t.stop());
+    s = await navigator.mediaDevices.getUserMedia({ audio: { ...MIC_OPTS, deviceId: { exact: want.deviceId } } });
+  }
+  const lab = s.getAudioTracks()[0].label;
+  if (isHeadsetMic(lab) && !R.warned) { R.warned = true; toast('Grabando con el micrófono del auricular. Mirá Ajustes → Micrófono.', null, null, 5000); }
+  return s;
+}
+function micInUse() { return R.stream && R.stream.active ? R.stream.getAudioTracks()[0].label || 'Micrófono' : ''; }
+
 function releaseMic() {
   if (R.on) return;
   try { R.src && R.src.disconnect(); R.node && R.node.disconnect(); } catch (e) {}
@@ -504,6 +542,7 @@ function releaseMic() {
 }
 function onRecMsg(m) {
   if (m.p !== undefined) setMeter(m.p);
+  if (R.calMode) { if (m.d) R.calBuf.push(m); if (m.end && R.endWait) { R.endWait(); R.endWait = null; } return; }
   if (m.d) {
     R.chunks.push(m);
     const sr = A.ctx.sampleRate, blk = sr / PPS;
@@ -584,6 +623,11 @@ async function stopRec() {
   V.pos = R.from;
   await saveIdea();
   layout(); draw(); uiTransport();
+  const hasOthers = cur.tracks.some((x) => x !== t && x.clips.length);
+  toast(t.name + ' grabada', hasOthers ? 'Alinear con las demás' : 'Alinear al tempo', () => {
+    V.sel = { t: t.id, c: clip.id };
+    hasOthers ? alignToTracks(cur.tracks.filter((x) => x !== t).map((x) => x.id)) : alignToBeat();
+  }, 6000);
 }
 
 function latencySec() {
@@ -667,7 +711,7 @@ async function leaveIdea() {
     for (const k of sessionAudio) if (!used.has(k)) { DB.delA(k).catch(() => {}); bufs.delete(k); peaks.delete(k); }
     sessionAudio.clear();
   }
-  for (const g of A.gains.values()) g.disconnect();
+  for (const g of A.gains.values()) { g.disconnect(); g._p && g._p.disconnect(); }
   A.gains.clear();
   cur = null;
   $('#idea').hidden = true; $('#lib').hidden = false;
@@ -808,7 +852,7 @@ function drawLane(t, i, sx, pps) {
   c.font = '600 13px system-ui,sans-serif';
   c.fillStyle = col; c.beginPath(); c.arc(14, y + 12, 4, 0, 7); c.fill();
   c.fillStyle = on ? '#ecebe6' : '#8f949b';
-  c.fillText(t.name + (t.gain !== 1 ? '  ' + Math.round(t.gain * 100) + '%' : ''), 24, y + 16.5);
+  c.fillText(t.name + (t.gain !== 1 ? '  ' + Math.round(t.gain * 100) + '%' : '') + (t.pan ? '  ' + panTxt(t.pan) : ''), 24, y + 16.5);
   chip(c, W - 82, y + 3, 'M', t.mute, '#f5c84c');
   chip(c, W - 42, y + 3, 'S', t.solo, '#6ea8ff');
 }
@@ -1240,6 +1284,8 @@ function clipSheet() {
   const { t, c } = sl;
   sheet(`<h2>Fragmento · ${esc(t.name)}</h2>
     <p class="hint" style="margin-top:-6px">Empieza en <b id="cOff">${fmtT(c.offset)}</b> · dura <b id="cLen">${fmtT(clipLen(c))}</b></p>
+    <div class="sec">Alinear</div>
+    <div class="btns"><button class="btn pri" id="cBeat">Al tempo</button><button class="btn pri" id="cWith">Con otra pista…</button></div>
     <div class="sec">Recortar con el cursor (${fmtT(posNow())})</div>
     <div class="btns"><button class="btn" id="cIn">Inicio aquí</button><button class="btn" id="cOut">Final aquí</button></div>
     <button class="btn wide" id="cFull" style="margin-top:8px">Recuperar la toma entera</button>
@@ -1267,6 +1313,8 @@ function clipSheet() {
     r.querySelector('#cToCur').onclick = () => { pre(); c.offset = posNow(); upd(); };
     r.querySelector('#cToBar').onclick = () => { pre(); const bd = barDur(); c.offset = Math.max(0, Math.round(c.offset / bd) * bd); upd(); };
     bindTog(r, 'cSnap', (v) => { st.snap = v; saveSt(); });
+    r.querySelector('#cBeat').onclick = () => { closeSheet(); alignToBeat(); };
+    r.querySelector('#cWith').onclick = async () => { closeSheet(); await sleep(80); alignWithSheet(); };
     r.querySelector('#cNew').onclick = () => {
       snap();
       t.clips.splice(t.clips.indexOf(c), 1);
@@ -1285,6 +1333,7 @@ function trackSheet(t) {
   sheet(`<h2>Pista</h2>
     <input class="txt" id="kName" value="${esc(t.name)}" aria-label="Nombre de la pista" autocomplete="off">
     <div class="sec">Volumen</div><div class="rng"><input type="range" id="kVol" min="0" max="1.5" step="0.01" value="${t.gain}"><output id="kVolO">${Math.round(t.gain * 100)}%</output></div>
+    <div class="sec">Paneo</div><div class="rng"><input type="range" id="kPan" min="-1" max="1" step="0.02" value="${t.pan || 0}"><output id="kPanO">${panTxt(t.pan || 0)}</output></div>
     <div class="btns" style="margin-top:10px"><button class="btn${t.mute ? ' pri' : ''}" id="kMute">Silenciar</button><button class="btn${t.solo ? ' pri' : ''}" id="kSolo">Solo</button></div>
     <div class="sec">Color</div><div class="sw">${COLORS.map((c) => `<button data-c="${c}" style="background:${c}" class="${c === t.color ? 'on' : ''}" aria-label="Color"></button>`).join('')}</div>
     <p class="hint">${t.clips.length} ${t.clips.length === 1 ? 'fragmento' : 'fragmentos'}. Tocá uno en la línea de tiempo para moverlo, recortarlo o dividirlo.</p>
@@ -1295,6 +1344,7 @@ function trackSheet(t) {
     </div>`, (r) => {
     r.querySelector('#kName').oninput = (e) => { t.name = e.target.value || 'Pista'; saveSoon(); draw(); };
     r.querySelector('#kVol').oninput = (e) => { t.gain = +e.target.value; r.querySelector('#kVolO').textContent = Math.round(t.gain * 100) + '%'; A.syncGains(); saveSoon(); draw(); };
+    r.querySelector('#kPan').oninput = (e) => { let v = +e.target.value; if (Math.abs(v) < 0.05) v = 0; t.pan = v; r.querySelector('#kPanO').textContent = panTxt(v); A.syncGains(); saveSoon(); draw(); };
     r.querySelector('#kMute').onclick = (e) => { t.mute = !t.mute; e.target.classList.toggle('pri', t.mute); A.syncGains(); saveSoon(); draw(); };
     r.querySelector('#kSolo').onclick = (e) => { t.solo = !t.solo; e.target.classList.toggle('pri', t.solo); A.syncGains(); saveSoon(); draw(); };
     r.querySelector('.sw').onclick = (e) => { const b = e.target.closest('[data-c]'); if (!b) return; t.color = b.dataset.c; r.querySelectorAll('.sw button').forEach((x) => x.classList.toggle('on', x === b)); saveSoon(); draw(); };
@@ -1407,10 +1457,17 @@ $('#bSet').onclick = async () => {
     <div class="sec">Carpeta en el teléfono</div>
     <div id="sFolder">${folderHtml()}</div>
     <p class="hint">Cada idea se guarda en su propia subcarpeta, con las tomas en WAV (se pueden abrir con cualquier app) y un archivo idea.json con pistas, marcadores, letra y notas. Si borrás los datos del navegador o reinstalás, elegís la misma carpeta y se recupera todo. En Android, creá una carpeta nueva (por ejemplo Música/Maqueta): no deja usar la raíz ni Descargas directamente.</p>
+    <div class="sec">Micrófono</div>
+    <div id="sMic"><p class="hint" style="margin-top:0">Buscando micrófonos…</p></div>
+    <p class="hint">“Del teléfono” evita el micrófono de los auriculares Bluetooth: grabás con el del celular y seguís escuchando por los auriculares. Si Android no ofrece elegir, mirá la ayuda de abajo.</p>
+    <details class="hint"><summary style="cursor:pointer;color:var(--ink);min-height:36px;display:flex;align-items:center">Si igual graba con el auricular</summary>
+    <p>En Android: Ajustes → Bluetooth → tocá el engranaje (o la ⓘ) al lado de tus auriculares → desactivá <b>Llamadas telefónicas</b> (o “Audio de llamadas”) y dejá activado <b>Audio multimedia</b>. Así el auricular no ofrece su micrófono, Android usa el del celular, y además el sonido se escucha con mejor calidad. Para atender llamadas con los auriculares, volvé a activarlo.</p></details>
     <div class="sec">Calidad de grabación</div>${segB('q', [['alta', 'Alta (48 kHz)'], ['estandar', 'Estándar (24 kHz)']], st.quality)}
     <p class="hint">Estándar ocupa la mitad y alcanza para voz y bocetos. Alta conviene para instrumentos.</p>
     <div class="sec">Compensación de latencia al grabar</div>
     <div class="rng"><input type="range" id="sLat" min="0" max="400" step="1" value="${st.latencyMs ?? auto}"><output id="sLatO">${st.latencyMs ?? auto} ms</output></div>
+    <button class="btn wide pri" id="sCal" style="margin-top:8px">Calibrar automáticamente</button>
+    <p class="hint" id="sCalO" style="margin-top:6px">Suenan 10 clicks y la app mide cuánto tardan en volver por el micrófono. Hacelo en silencio, con el volumen alto y con lo que uses para escuchar: con auriculares, poné uno pegado al micrófono del celular.</p>
     <button class="btn wide" id="sAuto" style="margin-top:6px">${st.latencyMs == null ? 'Automática (' + auto + ' ms)' : 'Volver a automática (' + auto + ' ms)'}</button>
     <p class="hint">Corre cada toma nueva hacia atrás para que quede a tiempo con las anteriores. Si las capas te quedan atrasadas, subí el valor; si quedan adelantadas, bajalo. Con auriculares Bluetooth suele hacer falta 150–300 ms.</p>
     <div class="sec">Sincronía del cursor con el sonido</div>
@@ -1420,6 +1477,7 @@ $('#bSet').onclick = async () => {
     <p class="hint">Si el cursor llega antes que el golpe que escuchás, subí el valor. Con auriculares Bluetooth suele estar entre 150 y 300 ms; conviene probarlo con los mismos auriculares con los que tocás.</p>
     <p class="hint">Espacio del navegador: ${esc(est)} ${pers ? 'Protegido: el navegador no lo borrará solo.' : ''}</p>`, (r) => {
     bindSeg(r, 'q', (v) => { st.quality = v; saveSt(); });
+    fillMics(r);
     r.querySelector('#sFolder').onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;
       if (b.id === 'fPick' || b.id === 'fChange') await folderAction('pick');
@@ -1429,6 +1487,23 @@ $('#bSet').onclick = async () => {
       uiSync();
     };
     r.querySelector('#sLat').oninput = (e) => { st.latencyMs = +e.target.value; r.querySelector('#sLatO').textContent = st.latencyMs + ' ms'; r.querySelector('#sAuto').textContent = 'Volver a automática (' + auto + ' ms)'; saveSt(); };
+    r.querySelector('#sCal').onclick = async (e) => {
+      const btn = e.target, out = r.querySelector('#sCalO');
+      if (btn.disabled) return; btn.disabled = true;
+      try {
+        const res = await calibrateLatency((m) => { btn.textContent = m; });
+        if (!res) out.textContent = 'No se escucharon bien los clicks. Subí el volumen, acercá el parlante o el auricular al micrófono y probá de nuevo.';
+        else if (res.dev > 0.012) out.textContent = `Las mediciones variaron mucho (±${Math.round(res.dev * 1000)} ms). Probá en un lugar más silencioso.`;
+        else {
+          st.latencyMs = Math.round(res.lat * 1000); saveSt();
+          r.querySelector('#sLat').value = st.latencyMs; r.querySelector('#sLatO').textContent = st.latencyMs + ' ms';
+          r.querySelector('#sAuto').textContent = 'Volver a automática (' + auto + ' ms)';
+          out.textContent = `Listo: ${st.latencyMs} ms (±${Math.max(1, Math.round(res.dev * 1000))} ms, ${res.n}/10 clicks). Las tomas nuevas se corrigen solas con este valor.`;
+        }
+      } catch (er) { out.textContent = 'No se pudo usar el micrófono.'; }
+      btn.disabled = false; btn.textContent = 'Calibrar automáticamente';
+      if (!cur) releaseMic();
+    };
     r.querySelector('#sSync').oninput = (e) => { st.syncMs = +e.target.value; r.querySelector('#sSyncO').textContent = st.syncMs + ' ms'; saveSt(); };
     r.querySelector('#sSyncAuto').onclick = (e) => { st.syncMs = null; saveSt(); r.querySelector('#sSync').value = autoSync; r.querySelector('#sSyncO').textContent = autoSync + ' ms'; };
     // prueba: clicks cada 0,6 s y un círculo que se enciende cuando el click debería estar sonando
@@ -1455,17 +1530,18 @@ $('#bSet').onclick = async () => {
 
 // ───────────────────────── exportar
 async function mixdown() {
-  return render(cur.tracks.filter(audible).flatMap((t) => t.clips.map((c) => ({ c, gain: t.gain * levelOf(c.audio) }))), 0, ideaDur(), true);
+  return render(cur.tracks.filter(audible).flatMap((t) => t.clips.map((c) => ({ c, gain: t.gain * levelOf(c.audio), pan: t.pan || 0 }))), 0, ideaDur(), true);
 }
 async function render(items, start, end, normalize = false) {
   if (end - start < 0.05 || !items.length) { toast('No hay audio para exportar'); return null; }
   await Promise.all(items.map((x) => loadAudio(x.c.audio)));
   const sr = 48000;
   const oc = new OfflineAudioContext(2, Math.ceil((end - start) * sr) + 1, sr);
-  for (const { c, gain } of items) {
+  for (const { c, gain, pan } of items) {
     const b = bufs.get(c.audio); if (!b) continue;
     const s = oc.createBufferSource(), g = oc.createGain();
-    s.buffer = b; g.gain.value = gain; s.connect(g); g.connect(oc.destination);
+    s.buffer = b; g.gain.value = gain; s.connect(g);
+    if (pan) { const pn = oc.createStereoPanner(); pn.pan.value = pan; g.connect(pn); pn.connect(oc.destination); } else g.connect(oc.destination);
     s.start(Math.max(0, c.offset - start), c.trimStart, clipLen(c));
   }
   const out = await oc.startRendering();
@@ -1521,6 +1597,216 @@ $('#list').onclick = (e) => { const li = e.target.closest('[data-id]'); if (!li)
 $('#bNew').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); openIdea(i); };
 $('#bQuick').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); await openIdea(i); const ci = st.countIn; st.countIn = 0; await startRec(); st.countIn = ci; };
 $('#bBack').onclick = () => history.back();
+
+async function fillMics(r) {
+  const box = r.querySelector('#sMic'); if (!box) return;
+  let mics = await listMics();
+  if (mics.length && !mics.some((d) => d.label)) {   // sin permiso todavía: pedirlo para ver los nombres
+    try { const s = await navigator.mediaDevices.getUserMedia({ audio: true }); s.getTracks().forEach((t) => t.stop()); mics = await listMics(); } catch (e) {}
+  }
+  const named = mics.filter((d) => d.label && d.deviceId !== 'default' && d.deviceId !== 'communications');
+  const opts = [['auto', 'Del teléfono'], ['sistema', 'El que elija Android'], ...named.map((d) => [d.label, d.label])];
+  const inUse = micInUse();
+  box.innerHTML = `<div class="seg" data-seg="mic">${opts.map(([v, l]) => `<button data-v="${esc(v)}" class="${v === st.mic ? 'on' : ''}">${esc(l)}</button>`).join('')}</div>
+    <p class="hint">${named.length <= 1 ? 'Android solo muestra un micrófono a Chrome en este momento.' : named.length + ' micrófonos disponibles.'}${inUse ? ' Ahora se usa: <b>' + esc(inUse) + '</b>.' : ''}</p>`;
+  bindSeg(box, 'mic', async (v) => {
+    st.mic = v; saveSt(); R.warned = false;
+    if (R.on) return toast('Se aplica en la próxima grabación');
+    const wasOpen = !!(R.stream && R.stream.active);
+    releaseMic();
+    if (wasOpen || cur) { try { await ensureMic(); } catch (e) {} }
+    fillMics(r);
+  });
+}
+
+// ───────────────────────── mezclador
+function panTxt(v) { v = Math.round((v || 0) * 100); return v === 0 ? 'C' : (v < 0 ? 'I ' : 'D ') + Math.abs(v); }
+const volTxt = (g) => Math.round(g * 100) + '%';
+function mixSheet() {
+  if (!cur.tracks.length) return toast('Todavía no hay pistas');
+  sheet(`<h2>Mezcla</h2>
+    ${cur.tracks.map((t) => `<div class="mx" data-t="${esc(t.id)}">
+      <div class="mxh"><i style="background:${t.color}"></i><b>${esc(t.name)}</b>
+        <button class="mxb${t.mute ? ' on m' : ''}" data-a="m" aria-label="Silenciar">M</button><button class="mxb${t.solo ? ' on s' : ''}" data-a="s" aria-label="Solo">S</button></div>
+      <div class="rng"><span class="lb">Vol</span><input type="range" data-a="v" min="0" max="1.5" step="0.01" value="${t.gain}" aria-label="Volumen ${esc(t.name)}"><output data-r="v">${volTxt(t.gain)}</output></div>
+      <div class="rng"><span class="lb">Pan</span><input type="range" data-a="p" min="-1" max="1" step="0.02" value="${t.pan || 0}" aria-label="Paneo ${esc(t.name)}"><output data-r="p">${panTxt(t.pan)}</output></div>
+    </div>`).join('')}
+    <p class="hint">Tocá el número para volver a 100% o al centro. La mezcla exportada sale en estéreo con estos ajustes.</p>`, (r) => {
+    let snapped = false;
+    const pre = () => { if (!snapped) { snap(); snapped = true; } };
+    const trk = (el) => cur.tracks.find((t) => t.id === el.closest('[data-t]').dataset.t);
+    const apply = () => { A.syncGains(); saveSoon(); draw(); };
+    r.oninput = (e) => {
+      const a = e.target.dataset.a; if (!a) return;
+      const t = trk(e.target); pre();
+      if (a === 'v') { t.gain = +e.target.value; e.target.nextElementSibling.textContent = volTxt(t.gain); }
+      if (a === 'p') { let v = +e.target.value; if (Math.abs(v) < 0.05) v = 0; t.pan = v; e.target.nextElementSibling.textContent = panTxt(v); }
+      apply();
+    };
+    r.onclick = (e) => {
+      const b = e.target.closest('[data-a="m"],[data-a="s"],[data-r]'); if (!b) return;
+      const t = trk(b); pre();
+      if (b.dataset.a === 'm') { t.mute = !t.mute; b.classList.toggle('on', t.mute); b.classList.toggle('m', t.mute); }
+      else if (b.dataset.a === 's') { t.solo = !t.solo; b.classList.toggle('on', t.solo); b.classList.toggle('s', t.solo); }
+      else if (b.dataset.r === 'v') { t.gain = 1; b.previousElementSibling.value = 1; b.textContent = volTxt(1); }
+      else if (b.dataset.r === 'p') { t.pan = 0; b.previousElementSibling.value = 0; b.textContent = 'C'; }
+      apply();
+    };
+  });
+}
+$('#bMix').onclick = () => mixSheet();
+
+// ───────────────────────── análisis de ataques (para alinear)
+const HOP = 0.002;   // 2 ms
+// energía en dB por cuadros de 2 ms de un tramo de audio
+function energyDb(data, sr, a, b) {
+  const hop = Math.max(1, Math.round(sr * HOP)), n = Math.max(0, Math.floor((b - a) / hop)), out = new Float32Array(n);
+  for (let k = 0; k < n; k++) {
+    let e = 0; const s0 = a + k * hop;
+    for (let i = 0; i < hop; i++) { const v = data[s0 + i] || 0; e += v * v; }
+    out[k] = 10 * Math.log10(e / hop + 1e-12);
+  }
+  return out;
+}
+// primer ataque claro de un tramo (en segundos desde "a"), o null
+function firstOnset(data, sr, a, b) {
+  const E = energyDb(data, sr, a, b); if (E.length < 10) return null;
+  const sorted = Array.from(E).sort((x, y) => x - y);
+  const floor = sorted[Math.floor(sorted.length * 0.2)], peak = sorted[sorted.length - 1];
+  if (peak - floor < 12) return null;
+  const thr = Math.max(floor + 12, peak - 30);
+  let k = 0; while (k < E.length && E[k] < thr) k++;
+  if (k >= E.length) return null;
+  // afinar a la muestra: primer valor que supera el 25% del pico de los 20 ms siguientes
+  const hop = Math.round(sr * HOP), s0 = Math.max(a, a + (k - 1) * hop), s1 = Math.min(b, s0 + Math.round(sr * 0.02));
+  let pk = 0; for (let i = s0; i < s1; i++) pk = Math.max(pk, Math.abs(data[i]));
+  let i = s0; while (i < s1 && Math.abs(data[i]) < pk * 0.25) i++;
+  return (i - a) / sr;
+}
+// curva de "fuerza de ataque" de un conjunto de fragmentos sobre la línea de tiempo [t0, t1)
+function onsetCurve(items, t0, t1) {
+  const n = Math.max(1, Math.round((t1 - t0) / HOP)), lin = new Float32Array(n);
+  for (const c of items) {
+    const b = bufs.get(c.audio); if (!b) continue;
+    const d = b.getChannelData(0), sr = b.sampleRate;
+    const x0 = Math.max(t0, c.offset), x1 = Math.min(t1, clipEnd(c)); if (x1 <= x0) continue;
+    const a = Math.floor((c.trimStart + x0 - c.offset) * sr), E = energyDb(d, sr, a, a + Math.floor((x1 - x0) * sr));
+    const k0 = Math.round((x0 - t0) / HOP);
+    for (let k = 0; k < E.length && k0 + k < n; k++) lin[k0 + k] += Math.pow(10, E[k] / 10);
+  }
+  const out = new Float32Array(n);
+  let prev = 10 * Math.log10(lin[0] + 1e-12);
+  for (let k = 1; k < n; k++) { const v = 10 * Math.log10(lin[k] + 1e-12); out[k] = Math.max(0, v - prev); prev = v; }
+  return out;
+}
+
+async function alignToBeat() {
+  const sl = selected(); if (!sl) return;
+  const c = sl.c, b = await loadAudio(c.audio); if (!b) return;
+  const sr = b.sampleRate, a = Math.floor(c.trimStart * sr), e = Math.floor(c.trimEnd * sr);
+  const on = firstOnset(b.getChannelData(0), sr, a, e);
+  if (on == null) return toast('No encontré un golpe claro en esta toma');
+  const at = c.offset + on, bt = beatDur(), target = Math.round(at / bt) * bt, shift = target - at;
+  if (Math.abs(shift) < 0.0015) return toast('Ya está a tiempo');
+  snap();
+  let off = c.offset + shift;
+  if (off < 0) { c.trimStart += -off; off = 0; }
+  c.offset = off;
+  afterEdit();
+  const bd = barDur(), bar = Math.floor(target / bd + 1e-6) + 1, beat = Math.round((target - (bar - 1) * bd) / bt) + 1;
+  toast(`Corrida ${shift > 0 ? '+' : '−'}${Math.round(Math.abs(shift) * 1000)} ms: el primer golpe cae en ${bar}.${beat}`, 'Deshacer', undo, 5000);
+}
+
+async function alignToTracks(refIds) {
+  const sl = selected(); if (!sl) return;
+  const c = sl.c, L = 0.5;
+  const refs = cur.tracks.filter((t) => refIds.includes(t.id)).flatMap((t) => t.clips).filter((x) => x !== c);
+  if (!refs.length) return toast('No hay otra pista con qué comparar');
+  await Promise.all([c, ...refs].map((x) => loadAudio(x.audio)));
+  const t0 = Math.max(0, c.offset - L), t1 = clipEnd(c) + L;
+  const S = onsetCurve([c], t0, t1), Rf = onsetCurve(refs, t0, t1);
+  const maxLag = Math.round(L / HOP), corr = new Float32Array(2 * maxLag + 1);
+  for (let l = -maxLag; l <= maxLag; l++) {
+    let s = 0;
+    for (let i = Math.max(0, -l); i < S.length && i + l < Rf.length; i++) if (S[i]) s += S[i] * Rf[i + l];
+    corr[l + maxLag] = s;
+  }
+  let bi = 0; for (let i = 1; i < corr.length; i++) if (corr[i] > corr[bi]) bi = i;
+  let mean = 0; for (const v of corr) mean += v; mean /= corr.length;
+  if (!(corr[bi] > 0) || corr[bi] < mean * 1.6) return toast('No encontré coincidencias claras entre las pistas');
+  let lag = bi - maxLag;
+  if (bi > 0 && bi < corr.length - 1) { const y0 = corr[bi - 1], y1 = corr[bi], y2 = corr[bi + 1], d = y0 - 2 * y1 + y2; if (d < 0) lag += 0.5 * (y0 - y2) / d; }
+  const shift = lag * HOP;
+  if (Math.abs(shift) < 0.0015) return toast('Ya coincide con la otra pista');
+  snap();
+  let off = c.offset + shift;
+  if (off < 0) { c.trimStart += -off; off = 0; }
+  c.offset = off;
+  afterEdit();
+  toast(`Corrida ${shift > 0 ? '+' : '−'}${Math.round(Math.abs(shift) * 1000)} ms para coincidir`, 'Deshacer', undo, 5000);
+}
+function alignWithSheet() {
+  const sl = selected(); if (!sl) return;
+  const others = cur.tracks.filter((t) => t !== sl.t && t.clips.length);
+  if (!others.length) return toast('Grabá otra pista primero');
+  sheet(`<h2>Alinear con…</h2><div class="list">
+    ${others.length > 1 ? `<button data-r="all"><svg class="i"><use href="#i-copy"/></svg>Todas las demás pistas</button>` : ''}
+    ${others.map((t) => `<button data-r="${esc(t.id)}"><i style="width:12px;height:12px;border-radius:50%;background:${t.color};display:block;margin:0 6px"></i>${esc(t.name)}</button>`).join('')}
+    </div><p class="hint">Compara dónde están los golpes de esta toma con los de la otra pista y la corre hasta que coincidan (hasta medio segundo para cada lado).</p>`, (r) => {
+    r.querySelector('.list').onclick = (e) => {
+      const b = e.target.closest('[data-r]'); if (!b) return;
+      closeSheet();
+      alignToTracks(b.dataset.r === 'all' ? others.map((t) => t.id) : [b.dataset.r]);
+    };
+  });
+}
+
+// ───────────────────────── calibración de latencia (clicks por el parlante → micrófono)
+function measureLatency(f, sr, fStart, times, win = 0.55) {
+  const out = [];
+  for (const tc of times) {
+    const i0 = Math.round((tc - fStart) * sr), i1 = Math.min(f.length, i0 + Math.round(win * sr));
+    if (i0 < 0 || i1 <= i0) continue;
+    let nz = 0, nn = 0; for (let i = Math.max(0, i0 - Math.round(0.08 * sr)); i < i0; i++) { nz += f[i] * f[i]; nn++; }
+    const noise = Math.sqrt(nz / Math.max(1, nn));
+    let pk = 0; for (let i = i0; i < i1; i++) pk = Math.max(pk, Math.abs(f[i]));
+    const thr = Math.max(noise * 8, pk * 0.3, 0.01);
+    if (pk < thr) continue;
+    let i = i0; while (i < i1 && Math.abs(f[i]) < thr) i++;
+    if (i < i1) out.push((i - i0) / sr);
+  }
+  if (out.length < Math.ceil(times.length * 0.6)) return null;
+  const s = out.slice().sort((a, b) => a - b), med = s[s.length >> 1];
+  const dev = s.map((v) => Math.abs(v - med)).sort((a, b) => a - b)[s.length >> 1];
+  return { lat: med, dev, n: out.length };
+}
+async function calibrateLatency(onStatus) {
+  if (R.on) return null;
+  if (T.playing) stopPlay();
+  const c = A.ensure();
+  await ensureMic();
+  R.calBuf = []; R.calMode = true;
+  R.node.port.postMessage({ on: true });
+  const N = 10, gap = 0.6, t0 = c.currentTime + 0.5, times = [];
+  for (let k = 0; k < N; k++) {
+    const t = t0 + k * gap, s = c.createBufferSource(), g = c.createGain();
+    s.buffer = A.noise; g.gain.value = 1; s.connect(g); g.connect(c.destination); s.start(t);
+    times.push(t);
+  }
+  for (let k = 0; k <= N; k++) { onStatus && onStatus(`Midiendo… ${Math.min(N, k)}/${N}`); await sleep(gap * 1000); }
+  await sleep(500);
+  const done = new Promise((r) => { R.endWait = r; setTimeout(r, 600); });
+  R.node.port.postMessage({ on: false });
+  await done;
+  R.calMode = false;
+  const ch = R.calBuf; R.calBuf = [];
+  if (!ch.length) return null;
+  const sr = c.sampleRate, start = ch[0].t;
+  let total = 0; for (const x of ch) total = Math.max(total, Math.round((x.t - start) * sr) + x.d.length);
+  const f = new Float32Array(total);
+  for (const x of ch) f.set(x.d, Math.round((x.t - start) * sr));
+  return measureLatency(f, sr, start, times);
+}
 
 // ───────────────────────── volumen de escucha
 function volSheet() {
@@ -1723,6 +2009,6 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cur
   renderLib(); uiSync(); uiVol();
   requestAnimationFrame(frame);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib, TU, A, levelOf };
+  window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib, TU, A, levelOf, measureLatency, firstOnset, onsetCurve, alignToBeat, alignToTracks, bufs };
 })();
 }

@@ -81,7 +81,7 @@ svg.f{fill:currentColor;stroke:none}
 .zoom{display:flex;gap:4px;flex:none}
 .zoom button{width:44px;height:44px;border-radius:12px;background:var(--panel);display:grid;place-items:center}
 .zoom button:disabled{opacity:.3}
-.tools.ed #zIn,.tools.ed #zOut{display:none}
+.tools.ed #zIn,.tools.ed #zOut,.tools.ed #bMix{display:none}
 .eb{flex:none;height:44px;min-width:44px;padding:0 10px;border-radius:12px;background:var(--panel2);display:flex;align-items:center;justify-content:center;gap:6px;font-size:15px;font-weight:600}
 .eb:first-child{background:var(--ink);color:var(--bg);padding:0 14px}
 .eb svg{width:20px;height:20px}
@@ -141,6 +141,16 @@ svg.f{fill:currentColor;stroke:none}
 .tu-strings button.ok:after{content:"";position:absolute;top:-2px;right:-2px;width:14px;height:14px;border-radius:50%;background:#7bdcb5;box-shadow:0 0 0 2px var(--bg)}
 .tu-hint{text-align:center;padding:0 24px calc(16px + var(--sa-b));margin:6px 0 0}
 @media (max-height:640px){.tu-note b{font-size:84px}.tu-gauge{height:150px}.tu-hint{display:none}}
+/* mezclador */
+.mx{padding:10px 0 6px;border-top:1px solid var(--line)}
+.mxh{display:flex;align-items:center;gap:10px;margin-bottom:2px}
+.mxh i{width:10px;height:10px;border-radius:50%;flex:none}
+.mxh b{flex:1;font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mxb{width:44px;height:36px;border-radius:10px;background:var(--panel2);font-weight:700;font-size:13px;color:var(--mut)}
+.mxb.on.m{background:#f5c84c;color:#141517}.mxb.on.s{background:#6ea8ff;color:#141517}
+.rng .lb{width:30px;font-size:13px;color:var(--mut);flex:none}
+.rng output[data-r]{cursor:pointer}
+.btn:disabled{opacity:.6}
 /* hojas */
 .sheet{position:fixed;inset:0;z-index:20;display:flex;flex-direction:column;justify-content:flex-end}
 .sheet[hidden]{display:none}
@@ -235,7 +245,7 @@ svg.f{fill:currentColor;stroke:none}
   </header>
   <nav class="tabs"><button data-tab="pistas" class="on">Pistas</button><button data-tab="notas">Letra y notas</button></nav>
   <div class="pane" id="pistas">
-    <div class="tools"><div class="chips" id="secChips"></div><div class="zoom"><button id="bUndo" aria-label="Deshacer" disabled><svg class="i"><use href="#i-undo"/></svg></button><button id="zOut" aria-label="Alejar"><svg class="i"><use href="#i-minus"/></svg></button><button id="zIn" aria-label="Acercar"><svg class="i"><use href="#i-plus"/></svg></button></div></div>
+    <div class="tools"><div class="chips" id="secChips"></div><div class="zoom"><button id="bMix" aria-label="Mezcla"><svg class="i"><use href="#i-set"/></svg></button><button id="bUndo" aria-label="Deshacer" disabled><svg class="i"><use href="#i-undo"/></svg></button><button id="zOut" aria-label="Alejar"><svg class="i"><use href="#i-minus"/></svg></button><button id="zIn" aria-label="Acercar"><svg class="i"><use href="#i-plus"/></svg></button></div></div>
     <div class="tlwrap">
       <div class="tl" id="tl"><div id="space"><canvas id="cv"></canvas></div></div>
     </div>
