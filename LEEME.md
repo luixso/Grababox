@@ -28,6 +28,9 @@ y en el celular abrí `http://localhost:8080`.
   Con auriculares el click y las otras pistas no se cuelan en la toma.
 - Metrónomo: el click puede sonar siempre, solo al reproducir o nunca; el pulso visual (luces, regla
   que destella y cuenta grande) sigue el tempo sin que nada se cuele en la grabación.
+- Importar audio: flecha de la pantalla principal (idea nueva) o ⋮ de la idea (pista nueva en el cursor).
+  WAV, MP3, OGG, M4A, FLAC, WebM; el estéreo se conserva. Con la app instalada, también desde
+  "Compartir → Maqueta" en otras apps (ritmOS, WhatsApp, grabadora…).
 - Bandera: agrega un marcador (Intro, Estrofa, Estribillo…). Tocá su etiqueta para editarlo.
 - Flechas circulares: repite la sección donde está el cursor.
 - Tocá un fragmento para seleccionarlo: arrastralo para moverlo (también a otra pista),

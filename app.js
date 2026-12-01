@@ -184,11 +184,11 @@ async function writeFile(dir, name, blob) {
   await w.close();
 }
 function wavFromPcm(a) {
-  const pcm = new Int16Array(a.pcm), n = pcm.length, h = new DataView(new ArrayBuffer(44));
+  const pcm = new Int16Array(a.pcm), n = pcm.length, ch = a.ch || 1, h = new DataView(new ArrayBuffer(44));
   const w = (o, s) => { for (let i = 0; i < s.length; i++) h.setUint8(o + i, s.charCodeAt(i)); };
   w(0, 'RIFF'); h.setUint32(4, 36 + n * 2, true); w(8, 'WAVE'); w(12, 'fmt '); h.setUint32(16, 16, true);
-  h.setUint16(20, 1, true); h.setUint16(22, 1, true); h.setUint32(24, a.sr, true); h.setUint32(28, a.sr * 2, true);
-  h.setUint16(32, 2, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, n * 2, true);
+  h.setUint16(20, 1, true); h.setUint16(22, ch, true); h.setUint32(24, a.sr, true); h.setUint32(28, a.sr * 2 * ch, true);
+  h.setUint16(32, 2 * ch, true); h.setUint16(34, 16, true); w(36, 'data'); h.setUint32(40, n * 2, true);
   return new Blob([h.buffer, pcm.buffer], { type: 'audio/wav' });
 }
 function parseWav(buf) {
@@ -201,10 +201,10 @@ function parseWav(buf) {
   }
   if (!data) throw new Error('WAV sin datos');
   const all = new Int16Array(buf.slice(data[0], data[0] + (data[1] & ~1)));
-  if (ch === 1) return { pcm: all.buffer, sr };
-  const mono = new Int16Array(Math.floor(all.length / ch));
-  for (let i = 0; i < mono.length; i++) mono[i] = all[i * ch];
-  return { pcm: mono.buffer, sr };
+  if (ch <= 2) return { pcm: all.buffer, sr, ch };
+  const st2 = new Int16Array(Math.floor(all.length / ch) * 2);
+  for (let i = 0; i < st2.length / 2; i++) { st2[2 * i] = all[i * ch]; st2[2 * i + 1] = all[i * ch + 1]; }
+  return { pcm: st2.buffer, sr, ch: 2 };
 }
 function uiSync() {
   const el = document.getElementById('syncBar'); if (!el) return;
@@ -348,12 +348,12 @@ async function loadAudio(key) {
   if (bufs.has(key)) return bufs.get(key);
   const rec = await DB.getA(key);
   if (!rec) return null;
-  const pcm = new Int16Array(rec.pcm);
-  const b = new AudioBuffer({ length: Math.max(1, pcm.length), numberOfChannels: 1, sampleRate: rec.sr });
-  const f = b.getChannelData(0);
-  for (let i = 0; i < pcm.length; i++) f[i] = pcm[i] / 32768;
+  const pcm = new Int16Array(rec.pcm), ch = rec.ch || 1, n = Math.floor(pcm.length / ch);
+  const b = new AudioBuffer({ length: Math.max(1, n), numberOfChannels: ch, sampleRate: rec.sr });
+  const chans = [];
+  for (let c = 0; c < ch; c++) { const f = b.getChannelData(c); for (let i = 0; i < n; i++) f[i] = pcm[i * ch + c] / 32768; chans.push(f); }
   bufs.set(key, b);
-  peaks.set(key, calcPeaks(f, rec.sr));
+  peaks.set(key, calcPeaks(chans, rec.sr));
   return b;
 }
 // nivelación al escuchar: cada toma se sube hasta un pico de 0,8 (máximo ×6); nunca se baja ni se modifica el archivo
@@ -366,11 +366,12 @@ function levelOf(key) {
   const g = clamp(0.8 / Math.max(m, 1e-4), 1, 6);
   levels.set(key, g); return g;
 }
-function calcPeaks(f, sr) {
-  const blk = sr / PPS, n = Math.ceil(f.length / blk), p = new Float32Array(n);
+function calcPeaks(chans, sr) {
+  if (!Array.isArray(chans)) chans = [chans];
+  const len = chans[0].length, blk = sr / PPS, n = Math.ceil(len / blk), p = new Float32Array(n);
   for (let k = 0; k < n; k++) {
-    let m = 0; const a = Math.floor(k * blk), b = Math.min(f.length, Math.floor((k + 1) * blk));
-    for (let i = a; i < b; i++) { const v = f[i] < 0 ? -f[i] : f[i]; if (v > m) m = v; }
+    let m = 0; const a = Math.floor(k * blk), b = Math.min(len, Math.floor((k + 1) * blk));
+    for (const f of chans) for (let i = a; i < b; i++) { const v = f[i] < 0 ? -f[i] : f[i]; if (v > m) m = v; }
     p[k] = m;
   }
   return p;
@@ -615,7 +616,7 @@ async function stopRec() {
   sessionAudio.add(aid);
   const b = new AudioBuffer({ length: f.length, numberOfChannels: 1, sampleRate: rate });
   b.getChannelData(0).set(f);
-  bufs.set(aid, b); peaks.set(aid, calcPeaks(f, rate));
+  bufs.set(aid, b); peaks.set(aid, calcPeaks([f], rate));
   snap();
   cur.tracks.push(t);
   V.sel = { t: t.id, c: clip.id };
@@ -1395,6 +1396,7 @@ $('#bIdeaMenu').onclick = () => {
   sheet(`<h2>${esc(cur.title)}</h2><div class="list">
     <button id="iMix"><svg class="i"><use href="#i-down"/></svg>Exportar mezcla (WAV)</button>
     ${navigator.share ? '<button id="iShare"><svg class="i"><use href="#i-share"/></svg>Compartir mezcla</button>' : ''}
+    <button id="iImp"><svg class="i"><use href="#i-down"/></svg>Importar audio (en el cursor)</button>
     <button id="iTxt"><svg class="i"><use href="#i-copy"/></svg>Copiar letra y acordes</button>
     <button id="iDup"><svg class="i"><use href="#i-copy"/></svg>Duplicar idea (nueva versión)</button>
     <button id="iDel" class="dan"><svg class="i"><use href="#i-trash"/></svg> Borrar idea</button></div>
@@ -1406,6 +1408,7 @@ $('#bIdeaMenu').onclick = () => {
       const f = new File([b], cur.title.replace(/[\\/:*?"<>|]/g, '') + '.wav', { type: 'audio/wav' });
       try { if (navigator.canShare && navigator.canShare({ files: [f] })) await navigator.share({ files: [f], title: cur.title }); else deliver(b, f.name); } catch (e) {}
     };
+    r.querySelector('#iImp').onclick = async () => { closeSheet(); const f = await pickAudioFiles(); importToCurrent(f); };
     r.querySelector('#iTxt').onclick = async () => {
       const txt = [cur.title, `${cur.bpm} BPM · ${SIGS.find((s) => s[0] === cur.sig)[1]}${cur.key !== '—' ? ' · ' + cur.key : ''}`, '', cur.chords, '', cur.lyrics, cur.notes ? '\n' + cur.notes : ''].join('\n').trim();
       try { await navigator.clipboard.writeText(txt); toast('Copiado'); } catch (e) { toast('No se pudo copiar'); }
@@ -1597,6 +1600,7 @@ $('#list').onclick = (e) => { const li = e.target.closest('[data-id]'); if (!li)
 $('#bNew').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); openIdea(i); };
 $('#bQuick').onclick = async () => { A.ensure(); const i = newIdea(); await saveIdea(i); await openIdea(i); const ci = st.countIn; st.countIn = 0; await startRec(); st.countIn = ci; };
 $('#bBack').onclick = () => history.back();
+$('#bImport').onclick = async () => { const f = await pickAudioFiles(); importAsNewIdea(f); };
 
 async function fillMics(r) {
   const box = r.querySelector('#sMic'); if (!box) return;
@@ -1617,6 +1621,101 @@ async function fillMics(r) {
     if (wasOpen || cur) { try { await ensureMic(); } catch (e) {} }
     fillMics(r);
   });
+}
+
+// ───────────────────────── importar audio
+const AUDIO_ACCEPT = 'audio/*,.wav,.mp3,.ogg,.oga,.opus,.m4a,.aac,.flac,.webm,.3gp,.amr';
+function pickAudioFiles() {
+  return new Promise((res) => {
+    const inp = document.createElement('input');
+    inp.type = 'file'; inp.accept = AUDIO_ACCEPT; inp.multiple = true;
+    inp.onchange = () => res([...inp.files]);
+    inp.click();
+  });
+}
+const baseName = (n) => String(n || 'Audio').replace(/\.[a-z0-9]{1,5}$/i, '').trim() || 'Audio';
+async function decodeFile(f) {
+  const c = A.ensure();
+  const ab = await f.arrayBuffer();
+  try { return await c.decodeAudioData(ab.slice(0)); }
+  catch (e) { if (/\.wav$/i.test(f.name) || ab.byteLength > 12) { try { const w = parseWav(ab); return pcmToBuffer(w); } catch (e2) {} } throw e; }
+}
+function pcmToBuffer(w) {
+  const pcm = new Int16Array(w.pcm), ch = w.ch || 1, n = Math.floor(pcm.length / ch);
+  const b = new AudioBuffer({ length: Math.max(1, n), numberOfChannels: ch, sampleRate: w.sr });
+  for (let c = 0; c < ch; c++) { const f = b.getChannelData(c); for (let i = 0; i < n; i++) f[i] = pcm[i * ch + c] / 32768; }
+  return b;
+}
+// agrega cada archivo como una pista nueva de "idea", empezando en "at"
+async function importInto(idea, files, at) {
+  let ok = 0;
+  for (const f of files) {
+    let buf;
+    try { buf = await decodeFile(f); } catch (e) { toast(`No pude leer “${f.name}”: formato no soportado`); continue; }
+    let ch = Math.min(2, buf.numberOfChannels);
+    const L = buf.getChannelData(0), Rc = ch > 1 ? buf.getChannelData(1) : null;
+    if (Rc) { let same = true; for (let i = 0; i < L.length; i += 97) if (Math.abs(L[i] - Rc[i]) > 1e-4) { same = false; break; } if (same) ch = 1; }
+    const n = buf.length, pcm = new Int16Array(n * ch);
+    for (let i = 0; i < n; i++) {
+      pcm[i * ch] = clamp(Math.round(L[i] * 32767), -32768, 32767);
+      if (ch === 2) pcm[i * 2 + 1] = clamp(Math.round(Rc[i] * 32767), -32768, 32767);
+    }
+    const aid = uid(), sr = buf.sampleRate, dur = n / sr;
+    await DB.putA(aid, { pcm: pcm.buffer, sr, ch });
+    const ab = new AudioBuffer({ length: Math.max(1, n), numberOfChannels: ch, sampleRate: sr });
+    ab.copyToChannel(L, 0); if (ch === 2) ab.copyToChannel(Rc, 1);
+    bufs.set(aid, ab); peaks.set(aid, calcPeaks(ch === 2 ? [L, Rc] : [L], sr));
+    if (idea === cur) { sessionAudio.add(aid); snap(); }
+    const t = { id: uid(), name: baseName(f.name).slice(0, 40), color: COLORS[idea.tracks.length % COLORS.length], gain: 1, pan: 0, mute: false, solo: false,
+      clips: [{ id: uid(), audio: aid, offset: Math.max(0, at), trimStart: 0, trimEnd: dur, dur, sr }] };
+    idea.tracks.push(t);
+    if (idea === cur) V.sel = { t: t.id, c: t.clips[0].id };
+    ok++;
+  }
+  if (ok) await saveIdea(idea);
+  return ok;
+}
+const bpmFromName = (n) => { const m = /(\d{2,3})\s*-?\s*bpm/i.exec(n || ''); const v = m && +m[1]; return v >= 30 && v <= 300 ? v : null; };
+async function importToCurrent(files) {
+  if (!files.length) return;
+  if (R.on) return toast('Terminá de grabar primero');
+  toast('Importando…');
+  const at = cur.tracks.length ? posNow() : 0;
+  if (!cur.tracks.length) { const b = bpmFromName(files[0].name); if (b) cur.bpm = b; }
+  const n = await importInto(cur, files, at);
+  if (n) {
+    A.syncGains(); if (T.playing) startPlay(posNow());
+    layout(); uiTransport();
+    toast(n === 1 ? `Importado en ${fmtT(at)}: arrastralo para ubicarlo` : `${n} audios importados en ${fmtT(at)}`);
+  }
+}
+async function importAsNewIdea(files) {
+  if (!files.length) return;
+  A.ensure();
+  const i = newIdea();
+  i.title = baseName(files[0].name).slice(0, 60);
+  const b = bpmFromName(files[0].name); if (b) i.bpm = b;
+  toast('Importando…');
+  const n = await importInto(i, files, 0);
+  if (!n) return;
+  await openIdea(i);
+  toast(n === 1 ? 'Audio importado como idea nueva' : `${n} audios importados como idea nueva`);
+}
+// lo que llega desde "Compartir" de Android (lo guarda sw.js)
+function openShareDb() {
+  return new Promise((res, rej) => { const r = indexedDB.open('maqueta-compartir', 1); r.onupgradeneeded = () => r.result.createObjectStore('files', { autoIncrement: true }); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+}
+async function takeShared() {
+  if (!/[?&]compartido/.test(location.search)) return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const db = await openShareDb();
+    const items = await new Promise((res) => { const q = db.transaction('files').objectStore('files').getAll(); q.onsuccess = () => res(q.result || []); q.onerror = () => res([]); });
+    await new Promise((res) => { const t = db.transaction('files', 'readwrite'); t.objectStore('files').clear(); t.oncomplete = res; t.onerror = res; });
+    db.close();
+    const files = items.map((x) => new File([x.blob], x.name || 'Audio compartido', { type: x.type || x.blob.type }));
+    if (files.length) await importAsNewIdea(files);
+  } catch (e) { toast('No pude abrir el audio compartido'); }
 }
 
 // ───────────────────────── mezclador
@@ -2007,6 +2106,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && cur
   try { await DB.open(); ideas = (await DB.all()).map(migrate); await FS.init(); }
   catch (e) { toast('Este navegador no permite guardar datos.'); }
   renderLib(); uiSync(); uiVol();
+  takeShared();
   requestAnimationFrame(frame);
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
   window.__maqueta = { st, V, T, R, get cur() { return cur; }, ideas: () => ideas, posNow, undo: () => undo(), sel: () => selected(), FS, renderLib, TU, A, levelOf, measureLatency, firstOnset, onsetCurve, alignToBeat, alignToTracks, bufs };

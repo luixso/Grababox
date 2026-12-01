@@ -57,11 +57,13 @@ svg.f{fill:currentColor;stroke:none}
 .card .tags{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px}
 .card .tags span{font-size:12px;padding:2px 8px;border-radius:8px;background:var(--panel2);color:var(--mut)}
 .card svg.w{grid-row:1/3;grid-column:2;width:84px;height:36px}
-.empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--mut);padding:24px}
+.empty{flex:1;display:grid;place-items:center;text-align:center;color:var(--mut);padding:24px 24px 130px}
+#list:empty{display:none}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
-.fabs{position:fixed;left:0;right:0;bottom:calc(18px + var(--sa-b));display:flex;justify-content:center;align-items:center;gap:14px;pointer-events:none}
+.fabs{position:fixed;left:0;right:0;bottom:calc(18px + var(--sa-b));display:flex;justify-content:center;align-items:center;gap:10px;pointer-events:none}
 .fabs>*{pointer-events:auto}
 .pill{height:52px;padding:0 20px;border-radius:26px;background:var(--panel2);display:flex;align-items:center;gap:8px;font-weight:600;box-shadow:0 6px 20px #0008}
+.pill.round{width:52px;padding:0;justify-content:center}
 .fab{width:72px;height:72px;border-radius:50%;background:var(--rec);display:grid;place-items:center;box-shadow:0 6px 24px #ff453a55,0 0 0 5px #ff453a22;color:#fff}
 .fab svg{width:30px;height:30px}
 /* idea */
@@ -228,8 +230,9 @@ svg.f{fill:currentColor;stroke:none}
   <div id="syncBar" class="syncbar"></div>
   <div class="chips" id="tagChips"></div>
   <ul id="list"></ul>
-  <div class="empty" id="libEmpty" hidden><div><b>Todavía no hay ideas</b>Tocá el botón rojo y cantá lo que se te ocurra.<br>Después la ordenás en capas y secciones.</div></div>
+  <div class="empty" id="libEmpty" hidden><div><b>Todavía no hay ideas</b>Tocá el botón rojo y cantá lo que se te ocurra, o importá un audio con la flecha.<br>Después la ordenás en capas y secciones.</div></div>
   <div class="fabs">
+    <button class="pill round" id="bImport" aria-label="Importar audio"><svg class="i" style="transform:rotate(180deg)"><use href="#i-down"/></svg></button>
     <button class="pill" id="bNew"><svg class="i"><use href="#i-plus"/></svg>Nueva idea</button>
     <button class="fab" id="bQuick" aria-label="Grabar idea ahora"><svg class="i f"><use href="#i-rec"/></svg></button>
   </div>
