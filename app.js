@@ -96,6 +96,7 @@ const FS = {
   async connect(h) {
     this.dir = h; this.state = 'ok'; this.err = '';
     await this.scan();
+    await this.applyDeletes();   // lo que borraste con la carpeta desconectada se borra ahora también de la carpeta
     const n = await this.importMissing();
     if (n) { renderLib(); toast(n === 1 ? 'Se recuperó 1 idea de la carpeta' : `Se recuperaron ${n} ideas de la carpeta`); }
     await this.syncAll();
@@ -150,17 +151,35 @@ const FS = {
       for (const name of have) if (name.endsWith('.wav') && !keys.has(name.slice(0, -4))) await d.removeEntry(name).catch(() => {});
     });
   },
-  deleteIdea(i) {
+  // Registro de ideas borradas: así un borrado hecho sin la carpeta conectada se aplica al reconectar,
+  // en lugar de que la idea vuelva a aparecer desde la carpeta.
+  async tombs() { try { return (await DB.getM('borradas')) || []; } catch (e) { return []; } },
+  async setTombs(a) { try { await DB.putM('borradas', a.slice(-500)); } catch (e) {} },
+  async deleteIdea(i) {
+    const t = await this.tombs();
+    if (!t.includes(i.id)) { t.push(i.id); await this.setTombs(t); }
     if (this.state !== 'ok') return;
-    const n = this.names.get(i.id); if (!n) return;
-    this.names.delete(i.id);
-    return this.run(() => this.dir.removeEntry(n, { recursive: true }).catch(() => {}));
+    await this.applyDeletes();
+  },
+  async applyDeletes() {
+    if (this.state !== 'ok') return;
+    const t = await this.tombs(); if (!t.length) return;
+    const left = [];
+    for (const id of t) {
+      const n = this.names.get(id);
+      if (!n) continue;                       // ya no está en la carpeta: listo
+      try { await this.dir.removeEntry(n, { recursive: true }); this.names.delete(id); }
+      catch (e) { left.push(id); }            // no se pudo: reintentar la próxima vez
+    }
+    await this.setTombs(left);
   },
   syncAll() { return Promise.all(ideas.map((i) => this.saveIdea(i))); },
   // trae de la carpeta las ideas que faltan o que están más nuevas allá
   async importMissing() {
     let n = 0;
+    const gone = new Set(await this.tombs());
     for (const [id, name] of this.names) {
+      if (gone.has(id)) continue;
       try {
         const d = await this.dir.getDirectoryHandle(name);
         const j = migrate(JSON.parse(await (await (await d.getFileHandle('idea.json')).getFile()).text()));
@@ -231,7 +250,7 @@ function uiSync() {
   const name = FS.dir ? FS.dir.name : '';
   let txt, cls, act = '';
   if (FS.state === 'ok') { cls = FS.err ? 'warn' : 'ok'; txt = FS.err || `Guardando en la carpeta “${name}”`; }
-  else if (FS.state === 'prompt') { cls = 'warn'; txt = FS.err || `La carpeta “${name}” necesita permiso de nuevo`; act = 'Reconectar'; }
+  else if (FS.state === 'prompt') { cls = 'warn'; txt = FS.err || `Tocá para seguir guardando en “${name}”`; act = 'Conectar'; }
   else if (FS.state === 'unsupported') { cls = 'warn'; txt = 'Este navegador no puede guardar en carpetas: actualizá Chrome'; }
   else { cls = 'warn'; txt = 'Las ideas solo están en el navegador'; act = 'Elegir carpeta'; }
   el.className = 'syncbar ' + cls;
@@ -997,6 +1016,11 @@ tl.addEventListener('pointerdown', (e) => {
   V.touching = true;
   if (R.on || pinch) return;
   const [x, y] = local(e), h = hitAt(x, y), sl = selected();
+  if (h.kind === 'ruler') {
+    const m = cur.markers.find((m) => m._hit && x >= m._hit[0] && x <= m._hit[1]);
+    if (m) { V.drag = { mode: 'marker', m, t0: h.t, o: { t: m.t }, moved: false, x, y, id: e.pointerId }; try { tl.setPointerCapture(e.pointerId); } catch (er) {} }
+    return;
+  }
   if (h.kind === 'clip' && sl && sl.c === h.c) {
     const ex = Math.min(22, clipLen(h.c) * V.pps / 4) / V.pps;   // zona de agarre de los bordes
     const mode = Math.abs(h.t - h.c.offset) < ex ? 'trimL'
@@ -1018,6 +1042,13 @@ tl.addEventListener('pointermove', (e) => {
 function dragTo(x, y) {
   const d = V.drag, c = d.c, o = d.o;
   const dt = (x + tl.scrollLeft) / V.pps - d.t0;
+  if (d.mode === 'marker') {
+    let t = Math.max(0, o.t + dt);
+    const sn = snapT(t); if (Math.abs(sn - t) * V.pps < 14) t = sn;
+    d.m.t = Math.max(0, t);
+    draw(); readout(d.m.t);
+    return;
+  }
   const oEnd = o.offset + (o.trimEnd - o.trimStart);
   if (d.mode === 'move') {
     let off = Math.max(0, o.offset + dt);
@@ -1054,6 +1085,7 @@ const endPtr = (e) => {
   const d = V.drag;
   if (d && d.id === e.pointerId) {
     V.drag = null;
+    if (d.moved && d.mode === 'marker') { saveSoon(); uiTransport(); toast(`“${d.m.label}” movido a ${fmtT(d.m.t)}`, 'Deshacer', undo); pd = null; return; }
     if (d.moved) {
       cur.tracks = cur.tracks.filter((t) => t.clips.length);   // una pista que quedó vacía desaparece
       saveSoon(); layout(); draw(); uiTransport();
@@ -1207,7 +1239,14 @@ $('#tMetro').onclick = () => metroSheet();
 $('#zIn').onclick = () => setZoom(V.pps * 1.5);
 $('#zOut').onclick = () => setZoom(V.pps / 1.5);
 $('#bUndo').onclick = undo;
+let chipHold = 0;
+$('#secChips').addEventListener('pointerdown', (e) => {
+  const b = e.target.closest('[data-m]'); if (!b) return;
+  chipHold = setTimeout(() => { chipHold = -1; const m = cur.markers.find((x) => x.id === b.dataset.m); if (m) markerSheet(m); }, 550);
+});
+['pointerup', 'pointercancel', 'pointerleave'].forEach((ev) => $('#secChips').addEventListener(ev, () => { if (chipHold > 0) clearTimeout(chipHold); }));
 $('#secChips').onclick = (e) => {
+  if (chipHold === -1) { chipHold = 0; return; }
   const ed = e.target.closest('[data-ed]');
   if (ed) return ({ split: edSplit, dup: edDup, del: edDel, more: clipSheet })[ed.dataset.ed]();
   const b = e.target.closest('[data-m]'); if (!b) return;
@@ -1224,12 +1263,15 @@ function sheet(html, mount) {
   $('#sheetCard').innerHTML = html;
   $('#toast').hidden = true;
   if (!sheetOpen) { history.pushState({ v: 'sheet' }, ''); sheetOpen = true; }
+  sheetAt = performance.now();
   $('#sheet').hidden = false;
   mount && mount($('#sheetCard'));
 }
 function closeSheet() { if (sheetOpen) history.back(); }
 function hideSheet() { sheetOpen = false; $('#sheet').hidden = true; $('#sheetCard').innerHTML = ''; }
-$('#sheetBg').onclick = closeSheet;
+let sheetAt = 0;
+// en el celular, el toque que abre la hoja genera después un "click" justo sobre el fondo: ignorarlo
+$('#sheetBg').onclick = () => { if (performance.now() - sheetAt > 350) closeSheet(); };
 window.addEventListener('popstate', () => {
   if (sheetOpen) { hideSheet(); return; }
   if (TU.on) { closeTuner(); return; }
@@ -1428,7 +1470,7 @@ function markerSheet(m) {
       <button id="xLoop"><svg class="i"><use href="#i-loop"/></svg>Repetir esta sección</button>
       <button id="xMove"><svg class="i"><use href="#i-flag"/></svg>Mover al cursor (${fmtT(posNow())})</button>
       <button id="xDel" class="dan"><svg class="i"><use href="#i-trash"/></svg> Borrar marcador</button>
-    </div>`, (r) => {
+    </div><p class="hint">También podés arrastrar la etiqueta del marcador sobre la regla para moverlo.</p>`, (r) => {
     const set = (v) => { m.label = v.slice(0, 24) || 'Marca'; saveSoon(); uiTransport(); };
     r.querySelector('#xName').oninput = (e) => set(e.target.value);
     r.querySelector('#xPre').onclick = (e) => { const b = e.target.closest('button'); if (!b) return; r.querySelector('#xName').value = b.textContent; r.querySelectorAll('#xPre button').forEach((x) => x.classList.toggle('on', x === b)); set(b.textContent); };
@@ -1436,7 +1478,7 @@ function markerSheet(m) {
     r.querySelector('#xGo').onclick = () => { closeSheet(); V.pos = m.t; tl.scrollLeft = Math.max(0, m.t * V.pps - 20); A.ensure(); startPlay(m.t); };
     r.querySelector('#xLoop').onclick = () => { const s = sectionAt(m.t); V.loopR = [s.a, s.b]; V.loop = true; V.pos = s.a; closeSheet(); A.ensure(); startPlay(s.a); toast('Repetir: ' + m.label); };
     r.querySelector('#xMove').onclick = () => { snap(); m.t = posNow(); saveSoon(); closeSheet(); uiTransport(); };
-    armDelete(r.querySelector('#xDel'), () => { snap(); cur.markers = cur.markers.filter((x) => x !== m); V.loop = false; saveSoon(); closeSheet(); uiTransport(); });
+    r.querySelector('#xDel').onclick = () => { snap(); cur.markers = cur.markers.filter((x) => x !== m); V.loop = false; saveSoon(); closeSheet(); uiTransport(); toast(`Marcador “${m.label}” borrado`, 'Deshacer', undo); };
   });
 }
 
@@ -1484,7 +1526,7 @@ $('#bIdeaMenu').onclick = () => {
       for (const k of new Set([...allClips(i).map((c) => c.audio), ...sessionAudio])) await DB.delA(k);
       sessionAudio.clear();
       await DB.del(i.id);
-      clearTimeout(FS.timers.get(i.id)); FS.deleteIdea(i);
+      clearTimeout(FS.timers.get(i.id)); await FS.deleteIdea(i);
       ideas = ideas.filter((x) => x.id !== i.id);
       i.tracks = []; cur = i;
       stopPlay(); releaseMic();

@@ -31,7 +31,8 @@ y en el celular abrí `http://localhost:8080`.
 - Importar audio: flecha de la pantalla principal (idea nueva) o ⋮ de la idea (pista nueva en el cursor).
   WAV, MP3, OGG, M4A, FLAC, WebM; el estéreo se conserva. Con la app instalada, también desde
   "Compartir → Maqueta" en otras apps (ritmOS, WhatsApp, grabadora…).
-- Bandera: agrega un marcador (Intro, Estrofa, Estribillo…). Tocá su etiqueta para editarlo.
+- Bandera: agrega un marcador (Intro, Estrofa, Estribillo…). Arrastrá su etiqueta en la regla para
+  moverlo; tocala (o mantené apretado su botón de arriba) para renombrar, mover o borrar.
 - Flechas circulares: repite la sección donde está el cursor.
 - Tocá un fragmento para seleccionarlo: arrastralo para moverlo (también a otra pista),
   arrastrá sus bordes blancos para recortarlo, y usá Dividir / Duplicar / Borrar de la barra.
