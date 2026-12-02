@@ -20,6 +20,9 @@ const fmtDate = (ts) => { const d = new Date(ts); return d.getDate() + ' ' + MES
 const DEF = { quality: 'alta', latencyMs: null, sound: 'madera', accent: true, subdiv: 1, countIn: 1, metroPlay: false, metroRec: true, metroVol: 0.7, metroOn: true, snap: true, hinted: false, syncMs: null, clickWhen: 'siempre', visual: true, a4: 440, tunePreset: 'std', playVol: 2, level: true, mic: 'auto' };
 let st = { ...DEF };
 try { Object.assign(st, JSON.parse(localStorage.getItem('maqueta.st') || '{}')); } catch (e) {}
+// modo de audio: "estable" (búfer amplio, sin cortes; la latencia se compensa) o "baja" (búfer mínimo).
+// Quien ya había calibrado sigue en "baja" para no desalinear sus tomas.
+if (!st.audioMode) { st.audioMode = st.latencyMs != null ? 'baja' : 'estable'; try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} }
 const saveSt = () => { try { localStorage.setItem('maqueta.st', JSON.stringify(st)); } catch (e) {} };
 
 // ───────────────────────── base de datos
@@ -206,7 +209,24 @@ function parseWav(buf) {
   for (let i = 0; i < st2.length / 2; i++) { st2[2 * i] = all[i * ch]; st2[2 * i + 1] = all[i * ch + 1]; }
   return { pcm: st2.buffer, sr, ch: 2 };
 }
+// En Android el permiso de la carpeta vuelve a "preguntar" en cada apertura. Pedirlo requiere un toque del
+// usuario, así que se aprovecha el primer toque en cualquier parte: si Chrome ya lo tiene guardado, no aparece nada.
+let autoArmed = false, autoTried = false;
+function armAutoReconnect() {
+  if (autoArmed || autoTried || FS.state !== 'prompt' || !FS.dir) return;
+  autoArmed = true;
+  const h = async () => {
+    document.removeEventListener('click', h, true); document.removeEventListener('touchend', h, true);
+    autoArmed = false; autoTried = true;
+    if (FS.state !== 'prompt' || FS.busy) return;
+    FS.busy = true;
+    try { const p = await FS.dir.requestPermission({ mode: 'readwrite' }); if (p === 'granted') await FS.connect(FS.dir); } catch (e) {}
+    FS.busy = false; uiSync();
+  };
+  document.addEventListener('click', h, true); document.addEventListener('touchend', h, true);
+}
 function uiSync() {
+  armAutoReconnect();
   const el = document.getElementById('syncBar'); if (!el) return;
   const name = FS.dir ? FS.dir.name : '';
   let txt, cls, act = '';
@@ -221,6 +241,7 @@ function uiSync() {
   const sf = document.getElementById('sFolder'); if (sf) sf.innerHTML = folderHtml();
 }
 async function folderAction(kind) {
+  if (FS.busy) return;
   try {
     const ok = kind === 'pick' || FS.state !== 'prompt' ? await FS.pick() : await FS.reconnect();
     if (ok) toast('Listo: las ideas se guardan en la carpeta');
@@ -293,7 +314,7 @@ const A = {
   ctx: null, master: null, metroOut: null, gains: new Map(),
   ensure() {
     if (!this.ctx) {
-      this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: 'interactive' });
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)({ latencyHint: st.audioMode === 'baja' ? 'interactive' : 'playback' });
       // salida de escucha: pistas → refuerzo de volumen → limitador → parlante (no toca lo grabado)
       this.master = this.ctx.createGain();
       this.boost = this.ctx.createGain(); this.boost.gain.value = st.playVol;
@@ -712,6 +733,8 @@ async function leaveIdea() {
     for (const k of sessionAudio) if (!used.has(k)) { DB.delA(k).catch(() => {}); bufs.delete(k); peaks.delete(k); }
     sessionAudio.clear();
   }
+  // liberar el audio decodificado de la idea (lo que más RAM ocupa); se vuelve a cargar al abrirla
+  bufs.clear(); peaks.clear(); levels.clear();
   for (const g of A.gains.values()) { g.disconnect(); g._p && g._p.disconnect(); }
   A.gains.clear();
   cur = null;
@@ -720,7 +743,9 @@ async function leaveIdea() {
 }
 
 // ───────────────────────── línea de tiempo (canvas)
-const tl = $('#tl'), cv = $('#cv'), g2 = cv.getContext('2d');
+const tl = $('#tl'), cv = $('#cv'), g0 = cv.getContext('2d');
+const sc = document.createElement('canvas'), sg = sc.getContext('2d');   // capa fija fuera de pantalla
+let g2 = sg;   // contexto donde dibujan drawLane/chip/drawRecLane
 const RULER = 34, LANE = 84, HEAD = 24;
 let W = 0, H = 0, dpr = 1;
 
@@ -733,18 +758,56 @@ function totalDur() {
 function layout() {
   if (!cur) return;
   const r = tl.getBoundingClientRect();
-  dpr = window.devicePixelRatio || 1;
+  dpr = Math.min(2, window.devicePixelRatio || 1);   // más de 2× no se nota y cuesta mucho dibujar
   W = Math.round(r.width); H = Math.round(r.height);
-  if (cv.width !== W * dpr || cv.height !== H * dpr) { cv.width = W * dpr; cv.height = H * dpr; cv.style.width = W + 'px'; cv.style.height = H + 'px'; }
+  const pw = Math.round(W * dpr), ph = Math.round(H * dpr);
+  if (cv.width !== pw || cv.height !== ph) { cv.width = sc.width = pw; cv.height = sc.height = ph; cv.style.width = W + 'px'; cv.style.height = H + 'px'; V.dirty = true; }
   const lanes = cur.tracks.length + (R.on ? 1 : 0);
   $('#space').style.width = Math.max(W, totalDur() * V.pps) + 'px';
   $('#space').style.height = Math.max(H, RULER + lanes * LANE + 70) + 'px';
 }
 function laneY(i) { return RULER + i * LANE - tl.scrollTop; }
 
-function draw() {
+// draw(): algo cambió → rehacer la capa fija y pintar. paint(): pintar reutilizando la capa fija si sirve.
+function draw() { V.dirty = true; paint(); }
+let staticKey = '';
+function paint() {
   if (!cur || !W) return;
-  const sx = tl.scrollLeft, pps = V.pps, c = g2;
+  const sx = tl.scrollLeft, key = sx + '|' + tl.scrollTop + '|' + V.pps + '|' + W + '|' + H + '|' + dpr;
+  let changed = false;
+  if (V.dirty || key !== staticKey) { renderStatic(); staticKey = key; V.dirty = false; changed = true; }
+  // el lienzo solo se vuelve a pintar si cambió la capa fija o si se está grabando (la onda en vivo)
+  if (changed || R.on || V.recWas) {
+    const c = g0;
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, cv.width, cv.height);
+    c.drawImage(sc, 0, 0);
+    if (R.on) {
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      c.save(); c.beginPath(); c.rect(0, RULER, W, H - RULER); c.clip();
+      g2 = g0; drawRecLane(cur.tracks.length, sx, V.pps); g2 = sg;
+      c.restore();
+    }
+    V.recWas = R.on;
+  }
+  overlays(sx);
+}
+// cabezal, destello del pulso y cuenta previa: elementos livianos que se mueven sin redibujar las ondas
+const phEl = $('#ph'), flEl = $('#rflash'), cnEl = $('#cnum');
+function overlays(sx = tl.scrollLeft) {
+  const px = Math.round(posNow() * V.pps - sx);
+  phEl.style.transform = `translateX(${px}px)`;
+  phEl.classList.toggle('rec', !!R.on);
+  phEl.style.visibility = px < -10 || px > W + 10 ? 'hidden' : 'visible';
+  const b = V.beat;
+  flEl.style.opacity = b && b.a > 0 ? (b.acc ? b.a * 0.4 : b.a * 0.16).toFixed(3) : '0';
+  flEl.classList.toggle('acc', !!(b && b.acc));
+  if (b && b.pre) { cnEl.textContent = b.k + 1; cnEl.style.opacity = (0.3 + b.a * 0.7).toFixed(3); cnEl.classList.toggle('acc', !!b.acc); }
+  else if (cnEl.style.opacity !== '0') cnEl.style.opacity = '0';
+}
+function renderStatic() {
+  const sx = tl.scrollLeft, pps = V.pps, c = sg;
+  g2 = sg;
   c.setTransform(dpr, 0, 0, dpr, 0, 0);
   c.clearRect(0, 0, W, H);
   const t0 = sx / pps, t1 = (sx + W) / pps;
@@ -769,7 +832,6 @@ function draw() {
   }
   // pistas
   cur.tracks.forEach((t, i) => drawLane(t, i, sx, pps));
-  if (R.on) drawRecLane(cur.tracks.length, sx, pps);
   if (!cur.tracks.length && !R.on) {
     c.fillStyle = '#8f949b'; c.font = '15px system-ui,sans-serif'; c.textAlign = 'center';
     c.fillText('Tocá el botón rojo para grabar la primera toma', W / 2, RULER + 70);
@@ -778,7 +840,6 @@ function draw() {
   }
   // regla
   c.fillStyle = '#1d1f22'; c.fillRect(0, 0, W, RULER);
-  if (V.beat && V.beat.a > 0) { c.fillStyle = V.beat.acc ? `rgba(255,69,58,${V.beat.a * 0.45})` : `rgba(236,235,230,${V.beat.a * 0.18})`; c.fillRect(0, 0, W, RULER); }
   c.fillStyle = '#30343a'; c.fillRect(0, RULER - 1, W, 1);
   let step = 1; while (barPx * step < 38) step *= 2;
   c.font = '12px system-ui,sans-serif'; c.fillStyle = '#8f949b';
@@ -799,18 +860,6 @@ function draw() {
     m._hit = [x - 8, x + tw + 4];
   });
   if (V.loop && V.loopR) { c.fillStyle = '#6ea8ff'; c.fillRect(V.loopR[0] * pps - sx, RULER - 4, (V.loopR[1] - V.loopR[0]) * pps, 4); }
-  // cuenta previa en grande (útil con el click en silencio)
-  if (V.beat && V.beat.pre) {
-    c.font = '700 96px system-ui,sans-serif'; c.textAlign = 'center';
-    c.fillStyle = V.beat.acc ? `rgba(255,69,58,${0.35 + V.beat.a * 0.65})` : `rgba(236,235,230,${0.3 + V.beat.a * 0.7})`;
-    c.fillText(String(V.beat.k + 1), W / 2, RULER + (H - RULER) / 2 + 34);
-    c.textAlign = 'left';
-  }
-  // cabezal
-  const px = Math.round(posNow() * pps - sx);
-  c.fillStyle = R.on ? '#ff453a' : '#ecebe6';
-  c.fillRect(px - 1, 0, 2, H);
-  c.beginPath(); c.moveTo(px - 7, 0); c.lineTo(px + 7, 0); c.lineTo(px, 9); c.fill();
 }
 function roundRect(c, x, y, w, h, r) { c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath(); }
 
@@ -887,7 +936,7 @@ function frame() {
       if (!V.touching && p >= 0 && (px > sx + W - 40 || px < sx)) tl.scrollLeft = Math.max(0, px - W * 0.2);
       if (R.on && (px > parseFloat($('#space').style.width) - W)) layout();
       pulse(p);
-      draw(); readout(p);
+      paint(); readout(p);
     } else {
       if (R.level > 0.002) setMeter(0);
       if (V.beat) { V.beat = null; paintBeats(); }
@@ -1460,6 +1509,8 @@ $('#bSet').onclick = async () => {
     <div class="sec">Carpeta en el teléfono</div>
     <div id="sFolder">${folderHtml()}</div>
     <p class="hint">Cada idea se guarda en su propia subcarpeta, con las tomas en WAV (se pueden abrir con cualquier app) y un archivo idea.json con pistas, marcadores, letra y notas. Si borrás los datos del navegador o reinstalás, elegís la misma carpeta y se recupera todo. En Android, creá una carpeta nueva (por ejemplo Música/Maqueta): no deja usar la raíz ni Descargas directamente.</p>
+    <div class="sec">Modo de audio</div>${segB('am', [['estable', 'Estable (recomendado)'], ['baja', 'Baja latencia']], st.audioMode)}
+    <p class="hint">Estable le da más margen al audio para que no haya cortes ni trabas con muchas pistas; el retraso extra se compensa solo al grabar y en el cursor. Baja latencia responde más rápido pero se puede cortar en teléfonos más lentos. Al cambiarlo, cerrá y volvé a abrir la app, y calibrá de nuevo.</p>
     <div class="sec">Micrófono</div>
     <div id="sMic"><p class="hint" style="margin-top:0">Buscando micrófonos…</p></div>
     <p class="hint">“Del teléfono” evita el micrófono de los auriculares Bluetooth: grabás con el del celular y seguís escuchando por los auriculares. Si Android no ofrece elegir, mirá la ayuda de abajo.</p>
@@ -1480,6 +1531,11 @@ $('#bSet').onclick = async () => {
     <p class="hint">Si el cursor llega antes que el golpe que escuchás, subí el valor. Con auriculares Bluetooth suele estar entre 150 y 300 ms; conviene probarlo con los mismos auriculares con los que tocás.</p>
     <p class="hint">Espacio del navegador: ${esc(est)} ${pers ? 'Protegido: el navegador no lo borrará solo.' : ''}</p>`, (r) => {
     bindSeg(r, 'q', (v) => { st.quality = v; saveSt(); });
+    bindSeg(r, 'am', (v) => {
+      if (v === st.audioMode) return;
+      st.audioMode = v; st.latencyMs = null; saveSt();
+      toast('Cerrá y abrí la app para aplicarlo, y después calibrá la latencia', null, null, 6000);
+    });
     fillMics(r);
     r.querySelector('#sFolder').onclick = async (e) => {
       const b = e.target.closest('button'); if (!b) return;

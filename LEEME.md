@@ -51,6 +51,11 @@ y en el celular abrí `http://localhost:8080`.
 - Latencia: Ajustes → Calibrar automáticamente (mide el retraso con 10 clicks). Después de grabar,
   "Alinear" en el aviso, o en el ⋮ del fragmento: "Al tempo" o "Con otra pista…".
 
+## Rendimiento
+- Ajustes → Modo de audio: "Estable" (sin cortes con muchas pistas, recomendado) o "Baja latencia".
+  Al cambiarlo, cerrar y abrir la app y volver a calibrar la latencia.
+- La carpeta del teléfono se reconecta sola con el primer toque al abrir la app.
+
 ## Archivos
 index.html · app.js · rec-worklet.js (captura del micrófono) · sw.js (modo sin conexión)
 manifest.webmanifest · íconos. Si cambiás algo, subí `VERSION` en sw.js.

@@ -88,6 +88,13 @@ svg.f{fill:currentColor;stroke:none}
 .eb:first-child{background:var(--ink);color:var(--bg);padding:0 14px}
 .eb svg{width:20px;height:20px}
 .tlwrap{flex:1;position:relative;display:flex;min-height:0}
+.ph{position:absolute;top:0;bottom:0;left:-1px;width:2px;background:var(--ink);pointer-events:none;will-change:transform;z-index:2}
+.ph:before{content:"";position:absolute;top:0;left:-6px;border:7px solid transparent;border-top:9px solid var(--ink);border-bottom:0}
+.ph.rec{background:var(--rec)}.ph.rec:before{border-top-color:var(--rec)}
+.rflash{position:absolute;top:0;left:0;right:0;height:33px;background:var(--ink);opacity:0;pointer-events:none;z-index:1}
+.rflash.acc{background:var(--rec)}
+.cnum{position:absolute;left:0;right:0;top:34px;bottom:0;display:grid;place-items:center;font-size:96px;font-weight:700;color:var(--ink);opacity:0;pointer-events:none;z-index:1}
+.cnum.acc{color:var(--rec)}
 .transport{background:var(--panel);padding:8px 10px calc(10px + var(--sa-b))}
 .readout{display:flex;align-items:baseline;gap:12px;padding:0 6px 6px;font-variant-numeric:tabular-nums}
 .readout #tTime{font-size:24px;font-weight:650;letter-spacing:-.01em}
@@ -251,6 +258,7 @@ svg.f{fill:currentColor;stroke:none}
     <div class="tools"><div class="chips" id="secChips"></div><div class="zoom"><button id="bMix" aria-label="Mezcla"><svg class="i"><use href="#i-set"/></svg></button><button id="bUndo" aria-label="Deshacer" disabled><svg class="i"><use href="#i-undo"/></svg></button><button id="zOut" aria-label="Alejar"><svg class="i"><use href="#i-minus"/></svg></button><button id="zIn" aria-label="Acercar"><svg class="i"><use href="#i-plus"/></svg></button></div></div>
     <div class="tlwrap">
       <div class="tl" id="tl"><div id="space"><canvas id="cv"></canvas></div></div>
+      <div class="rflash" id="rflash"></div><div class="ph" id="ph"></div><div class="cnum" id="cnum"></div>
     </div>
     <div class="transport">
       <div class="readout"><span id="tTime">0:00.0</span><span id="tBar">1.1</span><div class="beats" id="beats" aria-hidden="true"></div><div class="meter"><i id="meter"></i></div></div>
